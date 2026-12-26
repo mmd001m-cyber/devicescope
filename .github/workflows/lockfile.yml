@@ -1,0 +1,15 @@
+name: lockfile
+on: workflow_dispatch
+permissions:
+  contents: read
+jobs:
+  lock:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with: { node-version: 22, package-manager-cache: false }
+      - run: npm install --package-lock-only --no-audit --no-fund
+        working-directory: backend
+      - uses: actions/upload-artifact@v7
+        with: { name: package-lock, path: backend/package-lock.json }

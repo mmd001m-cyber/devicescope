@@ -71,7 +71,7 @@ jobs:
           mkdir -p "$GITHUB_WORKSPACE/reports"
           exec > >(tee "$GITHUB_WORKSPACE/reports/install.log") 2>&1
           cp .env.example .env
-          if [ -f package-lock.json ]; then npm ci; else npm install --no-audit --no-fund; fi
+          if [ -f package-lock.json ]; then npm ci; else echo "::warning::package-lock.json missing"; npm install --no-audit --no-fund; fi
 
       - name: Prisma validate and generate
         id: prisma
@@ -128,6 +128,18 @@ jobs:
           exec > >(tee "$GITHUB_WORKSPACE/reports/typecheck.log") 2>&1
           npm run typecheck
 
+      - name: Build
+        id: build
+        if: ${{ !cancelled() && steps.prisma.outcome == 'success' }}
+        working-directory: backend
+        run: npm run build
+
+      - name: API tests
+        id: api
+        if: ${{ !cancelled() && steps.migration.outcome == 'success' }}
+        working-directory: backend
+        run: npm test
+
       - name: Report
         if: always()
         env:
@@ -135,7 +147,7 @@ jobs:
         run: |
           node -e '
             const s = JSON.parse(process.env.STEPS_JSON);
-            const ids = ["private","config","compose_config","compose_up","postgres","install","prisma","migration","seed","verify","typecheck"];
+            const ids = ["private","config","compose_config","compose_up","postgres","install","prisma","migration","seed","verify","typecheck","build","api"];
             const ok = ids.every(i => s[i]?.outcome === "success");
             const rows = ids.map(i => `| ${i} | ${s[i]?.outcome ?? "not run"} |`);
             const fs = require("fs");
