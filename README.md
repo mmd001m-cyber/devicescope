@@ -1,0 +1,81 @@
+# DeviceScope — فاز ۲ (دیتابیس)
+
+## پیش‌نیازها
+
+- Node.js 22
+- Docker همراه با Docker Compose v2
+- Bash (در ویندوز از Git Bash یا WSL استفاده کنید)
+- پورت آزاد 5432 و اتصال اینترنت
+
+## روش ۱: اجرای همه تست‌ها با یک دستور
+
+    bash scripts/verify-phase2.sh
+
+خروجی در `verify-phase2.log` ذخیره می‌شود. اجرای موفق با `ALL CHECKS PASSED` تمام می‌شود.
+
+## روش ۲: GitHub Actions
+
+### بارگذاری (روی کامپیوتر)
+
+۱. در github.com/new یک مخزن با حالت **Private** بسازید و README اضافه نکنید.
+۲. ZIP را باز کنید و داخل پوشه `devicescope` دستورهای زیر را بزنید (`USER` را عوض کنید):
+
+    git init -b main
+    git add .
+    git commit -m "phase 2"
+    git remote add origin https://github.com/USER/devicescope.git
+    git push -u origin main
+
+۳. تب **Actions** ← `phase2-verify`. جدول نتایج در Summary همان اجراست.
+
+بدون Git: فایل‌ها را با «Add file ← Upload files» بارگذاری کنید. اگر پوشه `.github` منتقل نشد، با «Add file ← Create new file» فایلی به مسیر `.github/workflows/phase2.yml` بسازید و محتوای آن را جای‌گذاری کنید.
+
+### بعد از اجرای موفق
+
+Migration اولیه در مخزن موجود است. فقط `package-lock.json` را از `phase2-result` بردارید، در `backend/` قرار دهید، Commit کنید و دوباره تست بگیرید.
+
+## رضایت و شفافیت
+
+- همه قابلیت‌های جمع‌آوری به‌طور پیش‌فرض خاموش‌اند.
+- جدول `consent_records` سابقه دادن و پس‌گرفتن رضایت را نگه می‌دارد (API آن در فاز ۳ اضافه می‌شود).
+- حذف دستگاه، همه داده‌های آن را حذف می‌کند.
+
+### خطاهای احتمالی
+
+| خطا | راه‌حل |
+|---|---|
+| Workflow دیده نمی‌شود | مسیر باید دقیقاً `.github/workflows/phase2.yml` در ریشه مخزن باشد |
+| `private` ناموفق | مخزن را Private کنید |
+| `refusing to allow ... workflow` هنگام Push | توکن به دسترسی `workflow` نیاز دارد |
+| `ETARGET` در نصب | نسخه پکیج در npm پیدا نشده است؛ لاگ را بفرستید |
+| `E429` یا خطای دریافت Image | خطای موقت شبکه؛ Re-run کنید |
+| خطای Type یا Migration | لاگ همان مرحله را بفرستید |
+| Actions اجرا نمی‌شود | فعال بودن Actions و سقف دقیقه‌های رایگان حساب را بررسی کنید |
+
+## روش ۳: اجرای دستی
+
+    docker compose -f deploy/docker-compose.dev.yml up -d --wait
+    cd backend
+    cp .env.example .env
+    npm install
+    npm run db:migrate
+    npm run db:seed
+    npm run db:verify
+    npm run typecheck
+
+Migration اولیه همراه پروژه است.
+
+## بعد از اولین اجرای موفق
+
+فایل `backend/package-lock.json` را Commit کنید.
+
+## توقف و پاک‌سازی
+
+    docker compose -f deploy/docker-compose.dev.yml down      # توقف
+    docker compose -f deploy/docker-compose.dev.yml down -v   # حذف کامل داده‌های آزمایشی
+
+## نکته‌ها
+
+- رمز دیتابیس در این فایل‌ها فقط برای توسعه محلی است.
+- حساب آزمایشی `demo@devicescope.test` امکان ورود ندارد.
+- اگر پورت 5432 اشغال است، پورت سمت میزبان را در فایل Compose و در `.env` تغییر دهید.

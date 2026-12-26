@@ -1,0 +1,157 @@
+name: phase2-verify
+on:
+  push:
+  workflow_dispatch:
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          # Throwaway CI database: no password, destroyed after the job.
+          POSTGRES_USER: devicescope
+          POSTGRES_DB: devicescope
+          POSTGRES_HOST_AUTH_METHOD: trust
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U devicescope" --health-interval 5s --health-retries 10
+    env:
+      DATABASE_URL: postgresql://devicescope@127.0.0.1:5432/devicescope?schema=public
+      PSQL_URL: postgresql://devicescope@127.0.0.1:5432/devicescope
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Repository is private
+        id: private
+        run: test "${{ github.event.repository.private }}" = "true"
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          package-manager-cache: false
+
+      - name: Config files
+        id: config
+        run: |
+          node -e "for (const f of ['backend/package.json','backend/tsconfig.json']) JSON.parse(require('fs').readFileSync(f))"
+          bash -n scripts/verify-phase2.sh
+          if git ls-files | grep -E '(^|/)\.env$'; then echo '.env must not be committed'; exit 1; fi
+
+      - name: Compose config
+        id: compose_config
+        if: ${{ !cancelled() }}
+        run: docker compose -f deploy/docker-compose.dev.yml config -q
+
+      - name: Compose starts PostgreSQL
+        id: compose_up
+        if: ${{ !cancelled() && steps.compose_config.outcome == 'success' }}
+        env:
+          DB_PORT: "5433"
+        run: |
+          C=deploy/docker-compose.dev.yml
+          trap 'docker compose -f $C down -v' EXIT
+          docker compose -f $C up -d --wait
+          docker compose -f $C exec -T db psql -U devicescope -c 'select 1'
+
+      - name: PostgreSQL service
+        id: postgres
+        if: ${{ !cancelled() }}
+        run: psql "$PSQL_URL" -v ON_ERROR_STOP=1 -c 'select version()'
+
+      - name: Install dependencies
+        id: install
+        if: ${{ !cancelled() }}
+        working-directory: backend
+        run: |
+          mkdir -p "$GITHUB_WORKSPACE/reports"
+          exec > >(tee "$GITHUB_WORKSPACE/reports/install.log") 2>&1
+          cp .env.example .env
+          if [ -f package-lock.json ]; then npm ci; else npm install --no-audit --no-fund; fi
+
+      - name: Prisma validate and generate
+        id: prisma
+        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
+        working-directory: backend
+        run: |
+          mkdir -p "$GITHUB_WORKSPACE/reports"
+          exec > >(tee "$GITHUB_WORKSPACE/reports/prisma.log") 2>&1
+          npx prisma validate
+          npx prisma generate
+
+      - name: Migration
+        id: migration
+        if: ${{ !cancelled() && steps.prisma.outcome == 'success' && steps.postgres.outcome == 'success' }}
+        working-directory: backend
+        run: |
+          mkdir -p "$GITHUB_WORKSPACE/reports"
+          exec > >(tee "$GITHUB_WORKSPACE/reports/migration.log") 2>&1
+          npx prisma migrate deploy
+          npx prisma migrate status
+          npx prisma migrate diff --from-url "$DATABASE_URL" --to-schema-datamodel prisma/schema.prisma --exit-code
+
+      - name: Seed (twice, no duplicates)
+        id: seed
+        if: ${{ !cancelled() && steps.migration.outcome == 'success' }}
+        working-directory: backend
+        run: |
+          mkdir -p "$GITHUB_WORKSPACE/reports"
+          exec > >(tee "$GITHUB_WORKSPACE/reports/seed.log") 2>&1
+          count() { psql "$PSQL_URL" -tAc 'select (select count(*) from app_usage),(select count(*) from locations),(select count(*) from activity_events)'; }
+          npm run db:seed
+          first=$(count)
+          npm run db:seed
+          second=$(count)
+          echo "first=$first second=$second"
+          test "$first" = "$second"
+          test "$first" = "14|8|5"
+
+      - name: db verify
+        id: verify
+        if: ${{ !cancelled() && steps.migration.outcome == 'success' }}
+        working-directory: backend
+        run: |
+          mkdir -p "$GITHUB_WORKSPACE/reports"
+          exec > >(tee "$GITHUB_WORKSPACE/reports/verify.log") 2>&1
+          npm run db:verify
+
+      - name: typecheck
+        id: typecheck
+        if: ${{ !cancelled() && steps.prisma.outcome == 'success' }}
+        working-directory: backend
+        run: |
+          mkdir -p "$GITHUB_WORKSPACE/reports"
+          exec > >(tee "$GITHUB_WORKSPACE/reports/typecheck.log") 2>&1
+          npm run typecheck
+
+      - name: Report
+        if: always()
+        env:
+          STEPS_JSON: ${{ toJSON(steps) }}
+        run: |
+          node -e '
+            const s = JSON.parse(process.env.STEPS_JSON);
+            const ids = ["private","config","compose_config","compose_up","postgres","install","prisma","migration","seed","verify","typecheck"];
+            const ok = ids.every(i => s[i]?.outcome === "success");
+            const rows = ids.map(i => `| ${i} | ${s[i]?.outcome ?? "not run"} |`);
+            const fs = require("fs");
+            fs.mkdirSync("reports", { recursive: true });
+            for (const i of ids) fs.writeFileSync(`reports/${i}.md`, `# ${i}\n\nresult: ${s[i]?.outcome ?? "not run"}\ncommit: ${process.env.GITHUB_SHA}\nrun: ${process.env.GITHUB_RUN_ID}\n`);
+            console.log(["# Phase 2 report", "", "| test | result |", "|---|---|", ...rows, "", ok ? "**ALL CHECKS PASSED**" : "**NOT APPROVED**"].join("\n"));
+          ' > phase2-report.md
+          cat phase2-report.md >> "$GITHUB_STEP_SUMMARY"
+          cat phase2-report.md
+
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: phase2-result
+          path: |
+            phase2-report.md
+            reports
+            backend/prisma/migrations
+            backend/package-lock.json
