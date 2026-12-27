@@ -153,7 +153,7 @@ export class AgentController {
       if (granted && device.demo) {
         if (feature === 'appUsage') throw new ForbiddenException('Not part of the demo');
         if (device.demoEndsAt && device.demoEndsAt <= now) throw new ForbiddenException('Demo ended');
-        // The three minutes start at the first permission, not while the screens are being read.
+        // The two minutes start at the first permission, not while the screens are being read.
         if (!device.demoEndsAt) await tx.device.update({ where: { id: deviceId }, data: { demoEndsAt: new Date(now.getTime() + DEMO_MS) } });
       }
       await tx.consentRecord.create({ data: { ...record, granted, decidedAt } });

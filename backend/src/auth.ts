@@ -1,8 +1,9 @@
-import { Inject, Body, CanActivate, ConflictException, Controller, ExecutionContext, ForbiddenException, Get, HttpCode, Injectable, OnModuleDestroy, OnModuleInit, Post, Req, Res, UnauthorizedException, UseGuards } from '@nestjs/common';
+import { Inject, Body, CanActivate, ConflictException, Controller, ExecutionContext, ForbiddenException, Get, HttpCode, Injectable, OnModuleDestroy, OnModuleInit, Post, Query, Req, Res, UnauthorizedException, UseGuards } from '@nestjs/common';
 import { Prisma, PrismaClient } from '@prisma/client';
 import type { Request, Response } from 'express';
 import { createHash, randomBytes, scrypt, timingSafeEqual } from 'node:crypto';
-import { credentials, login as loginInput, passwordChange } from './schemas';
+import { credentials, login as loginInput, passwordChange, passwordOnly, recovery, usernameQuery } from './schemas';
+import { recoveryWords } from './words';
 import { audit } from './audit';
 import { parse } from './common';
 import { RateLimiter } from './limit';
@@ -80,41 +81,87 @@ export class AuthController {
     res.cookie(COOKIE, token, { httpOnly: true, sameSite: 'strict', secure: process.env.NODE_ENV === 'production', maxAge: ttl, path: '/' });
   }
 
+  // A hint for the sign-up screen; the unique index is what actually prevents duplicates.
+  @Get('username-available')
+  async available(@Query() query: unknown, @Req() req: Request) {
+    this.limiter.hit(`name:${req.ip}`, 60);
+    const { username } = parse(usernameQuery, query);
+    return { available: !(await this.db.user.findUnique({ where: { username }, select: { id: true } })) };
+  }
+
   @Post('register')
   async register(@Body() body: unknown, @Req() req: Request, @Res({ passthrough: true }) res: Response) {
     csrf(req);
     this.limiter.hit(`ip:${req.ip}`, 20);
     if (process.env.ALLOW_REGISTRATION !== 'true') throw new ForbiddenException('Registration is closed');
-    const { email, password } = parse(credentials, body);
-    if (await this.db.user.findUnique({ where: { email } })) throw new ConflictException('Cannot register');
-    const passwordHash = await hash(password);
+    const { username, password } = parse(credentials, body);
+    if (await this.db.user.findUnique({ where: { username } })) throw new ConflictException('Username is taken');
+    const words = recoveryWords(); // shown once; only the hash is stored
+    const [passwordHash, recoveryHash] = [await hash(password), await hash(words.join(' '))];
     // Two requests can pass the check above at once; the unique index decides.
-    const user = await this.db.user.create({ data: { email, passwordHash } }).catch((e) => {
-      if (e instanceof Prisma.PrismaClientKnownRequestError && e.code === 'P2002') throw new ConflictException('Cannot register');
+    const user = await this.db.user.create({ data: { username, passwordHash, recoveryHash } }).catch((e) => {
+      if (e instanceof Prisma.PrismaClientKnownRequestError && e.code === 'P2002') throw new ConflictException('Username is taken');
       throw e;
     });
     await this.start(user.id, res);
-    return { email };
+    return { username, recoveryWords: words };
+  }
+
+  // Sets a new password, replaces the words and ends every session.
+  @Post('recover') @HttpCode(200)
+  async recover(@Body() body: unknown, @Req() req: Request, @Res({ passthrough: true }) res: Response) {
+    csrf(req);
+    this.limiter.hit(`ip:${req.ip}`, 20);
+    const { username, words, newPassword } = parse(recovery, body);
+    this.limiter.hit(`recover:${username}:${req.ip}`, 5);
+    this.limiter.hit(`recover:${username}`, 100);
+    const user = await this.db.user.findUnique({ where: { username } });
+    const wrong = new UnauthorizedException('Wrong username or recovery words');
+    if (!(await matches(words, user?.recoveryHash)) || !user) throw wrong;
+    const next = recoveryWords();
+    const data = { passwordHash: await hash(newPassword), recoveryHash: await hash(next.join(' ')) };
+    await this.db.$transaction(async (tx) => {
+      // Matching the old hash makes the words single use, even for concurrent requests.
+      const { count } = await tx.user.updateMany({ where: { id: user.id, recoveryHash: user.recoveryHash }, data });
+      if (!count) throw wrong;
+      await tx.session.updateMany({ where: { userId: user.id, revokedAt: null }, data: { revokedAt: new Date() } });
+      await tx.pairingCode.deleteMany({ where: { userId: user.id } });
+      await audit(tx, { userId: user.id, ip: req.ip }, 'auth.recover');
+    });
+    await this.start(user.id, res);
+    return { username, recoveryWords: next };
+  }
+
+  @Post('recovery-words') @HttpCode(200) @UseGuards(AuthGuard)
+  async newWords(@Body() body: unknown, @Req() req: Authed) {
+    this.limiter.hit(`password:${req.userId}`, 5);
+    const { password } = parse(passwordOnly, body);
+    const user = await this.db.user.findUniqueOrThrow({ where: { id: req.userId } });
+    if (!(await matches(password, user.passwordHash))) throw new ForbiddenException('Wrong password');
+    const words = recoveryWords();
+    await this.db.user.update({ where: { id: req.userId }, data: { recoveryHash: await hash(words.join(' ')) } });
+    await audit(this.db, req, 'auth.recovery-words');
+    return { recoveryWords: words };
   }
 
   @Post('login') @HttpCode(200)
   async login(@Body() body: unknown, @Req() req: Request, @Res({ passthrough: true }) res: Response) {
     csrf(req);
     this.limiter.hit(`ip:${req.ip}`, 20);
-    const { email, password, remember } = parse(loginInput, body);
-    // Per email and IP, so a stranger cannot lock the owner out. The wider cap slows distributed guessing.
-    this.limiter.hit(`email-ip:${email}:${req.ip}`, 5);
-    this.limiter.hit(`email:${email}`, 100);
-    const user = await this.db.user.findUnique({ where: { email } });
-    if (!(await matches(password, user?.passwordHash)) || !user) throw new UnauthorizedException('Wrong email or password');
+    const { username, password, remember } = parse(loginInput, body);
+    // Per username and IP, so a stranger cannot lock the owner out. The wider cap slows distributed guessing.
+    this.limiter.hit(`name-ip:${username}:${req.ip}`, 5);
+    this.limiter.hit(`name:${username}:all`, 100);
+    const user = await this.db.user.findUnique({ where: { username } });
+    if (!(await matches(password, user?.passwordHash)) || !user) throw new UnauthorizedException('Wrong username or password');
     await this.start(user.id, res, remember ? REMEMBER_TTL : TTL);
     await audit(this.db, { userId: user.id, ip: req.ip }, 'auth.login');
-    return { email };
+    return { username };
   }
 
   @Get('me') @UseGuards(AuthGuard)
   me(@Req() req: Authed) {
-    return this.db.user.findUnique({ where: { id: req.userId }, select: { email: true, createdAt: true } });
+    return this.db.user.findUnique({ where: { id: req.userId }, select: { username: true, createdAt: true } });
   }
 
   @Post('logout') @HttpCode(200) @UseGuards(AuthGuard)

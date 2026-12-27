@@ -16,13 +16,13 @@ test('three minute demo and remembered login', async () => {
     });
     return { status: r.status, set: r.headers.get('set-cookie') ?? '', json: (await r.json()) as any };
   };
-  const email = `t-${randomUUID()}@devicescope.test`;
+  const name = `t_${randomUUID().slice(0, 8)}`;
   const password = 'long-test-password';
   try {
-    await call('POST', '/auth/register', {}, { email, password });
-    const long = await call('POST', '/auth/login', {}, { email, password, remember: true });
+    await call('POST', '/auth/register', {}, { username: name, password });
+    const long = await call('POST', '/auth/login', {}, { username: name, password, remember: true });
     assert.match(long.set, /Max-Age=2592000/);
-    assert.match((await call('POST', '/auth/login', {}, { email, password })).set, /Max-Age=604800/);
+    assert.match((await call('POST', '/auth/login', {}, { username: name, password })).set, /Max-Age=604800/);
     const owner = { cookie: long.set.split(';')[0] };
 
     const code = async () => (await call('POST', '/devices/pairing-code', owner, { demo: true }));
@@ -57,7 +57,7 @@ test('three minute demo and remembered login', async () => {
     await app.get(DemoCleanup).run(Date.now() + 2 * 3_600_000);
     assert.equal(await db.location.count({ where }) + await db.activityEvent.count({ where }), 0);
   } finally {
-    await db.user.deleteMany({ where: { email } });
+    await db.user.deleteMany({ where: { username: name } });
     await app.close();
   }
 });

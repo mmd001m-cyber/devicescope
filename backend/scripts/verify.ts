@@ -6,7 +6,7 @@ const prisma = new PrismaClient();
 
 async function main() {
   const user = await prisma.user.create({
-    data: { email: `verify-${randomUUID()}@devicescope.test`, passwordHash: '!' },
+    data: { username: `verify_${randomUUID().slice(0, 8)}`, passwordHash: '!' },
   });
   try {
     const device = await prisma.device.create({

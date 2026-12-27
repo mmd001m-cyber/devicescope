@@ -15,13 +15,13 @@ test('partial sync, register race, audit trail, password change, logout-all', as
     });
     return { status: r.status, cookie: r.headers.get('set-cookie')?.split(';')[0] ?? '', json: (await r.json()) as any };
   };
-  const email = `t-${randomUUID()}@devicescope.test`;
+  const name = `t_${randomUUID().slice(0, 8)}`;
   const password = 'first-long-password';
   try {
-    const both = await Promise.all([1, 2].map(() => call('POST', '/auth/register', {}, { email, password })));
+    const both = await Promise.all([1, 2].map(() => call('POST', '/auth/register', {}, { username: name, password })));
     assert.deepEqual(both.map((r) => r.status).sort(), [201, 409]);
     const owner = { cookie: both.find((r) => r.status === 201)!.cookie };
-    const login = async (p: string) => call('POST', '/auth/login', {}, { email, password: p });
+    const login = async (p: string) => call('POST', '/auth/login', {}, { username: name, password: p });
     const other = { cookie: (await login(password)).cookie };
 
     const code = (await call('POST', '/devices/pairing-code', owner)).json.data.code;
@@ -47,11 +47,11 @@ test('partial sync, register race, audit trail, password change, logout-all', as
     assert.equal((await call('POST', '/auth/logout-all', owner)).status, 200);
     for (const s of [owner, again]) assert.equal((await call('GET', '/auth/me', s)).status, 401);
 
-    const logged = new Set((await db.auditLog.findMany({ where: { user: { email } } })).map((a) => a.action));
+    const logged = new Set((await db.auditLog.findMany({ where: { user: { username: name } } })).map((a) => a.action));
     for (const action of ['auth.login', 'data.usage.view', 'data.locations.view', 'data.events.view', 'device.settings', 'auth.password-change', 'auth.logout-all'])
       assert.ok(logged.has(action), action);
   } finally {
-    await db.user.deleteMany({ where: { email } });
+    await db.user.deleteMany({ where: { username: name } });
     await app.close();
   }
 });

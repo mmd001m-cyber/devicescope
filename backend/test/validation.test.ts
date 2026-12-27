@@ -13,7 +13,7 @@ test('validation compatibility', async () => {
     return { status: r.status, json: (await r.json()) as any };
   };
   const token = randomBytes(32).toString('hex');
-  const user = await db.user.create({ data: { email: `t-${randomUUID()}@devicescope.test`, passwordHash: '!' } });
+  const user = await db.user.create({ data: { username: `t_${randomUUID().slice(0, 8)}`, passwordHash: '!' } });
   await db.session.create({ data: { userId: user.id, refreshHash: createHash('sha256').update(token).digest('hex'), expiresAt: new Date(Date.now() + 60_000) } });
   const owner = { cookie: `ds_session=${token}`, 'x-requested-with': 'devicescope' };
   try {
@@ -62,23 +62,23 @@ test('validation compatibility', async () => {
   }
 });
 
-test('email validation compatibility', async () => {
+test('username validation on the API', async () => {
   process.env.ALLOW_REGISTRATION = 'true';
   const { app, db } = await createApp();
   await app.listen(0, '127.0.0.1');
   const base = `${await app.getUrl()}/api/v1/auth`;
-  const post = (path: string, email: string) => fetch(base + path, {
-    method: 'POST', body: JSON.stringify({ email, password: 'long-test-password' }),
+  const post = (path: string, username: string) => fetch(base + path, {
+    method: 'POST', body: JSON.stringify({ username, password: 'long-test-password' }),
     headers: { 'content-type': 'application/json', 'x-requested-with': 'devicescope' },
   });
-  const email = `T-${randomUUID()}@DeviceScope.Test`;
+  const name = `T_${randomUUID().slice(0, 8)}`;
   try {
-    for (const bad of ['a', 'a@b', 'a..b@x.com', '.a@x.com', ' a@x.com']) assert.equal((await post('/login', bad)).status, 400);
-    const res = await post('/register', email);
+    for (const bad of ['a', '1abc', 'a@b.com', 'a b c d']) assert.equal((await post('/login', bad)).status, 400);
+    const res = await post('/register', name);
     assert.equal(res.status, 201);
-    assert.equal(((await res.json()) as any).data.email, email.toLowerCase());
+    assert.equal(((await res.json()) as any).data.username, name.toLowerCase());
   } finally {
-    await db.user.deleteMany({ where: { email: email.toLowerCase() } });
+    await db.user.deleteMany({ where: { username: name.toLowerCase() } });
     await app.close();
   }
 });

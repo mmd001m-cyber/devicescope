@@ -1,7 +1,7 @@
 import { Inject, Injectable, OnModuleDestroy, OnModuleInit } from '@nestjs/common';
 import { PrismaClient } from '@prisma/client';
 
-export const DEMO_MS = 3 * 60_000; // monitoring window
+export const DEMO_MS = 2 * 60_000; // monitoring window
 export const DEMO_UPLOAD_GRACE_MS = 60_000; // late upload of records made inside the window
 export const DEMO_KEEP_MS = 60 * 60_000; // results stay visible this long, then are deleted
 

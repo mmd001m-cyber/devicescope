@@ -7,11 +7,11 @@ import { RetentionCleanup } from '../src/retention';
 test('retention deletes only data older than each device setting', async () => {
   const { app, db } = await createApp();
   await app.init();
-  const email = `r-${randomUUID()}@devicescope.test`;
+  const name = `r_${randomUUID().slice(0, 8)}`;
   const ago = (days: number) => new Date(Date.now() - days * 86_400_000);
   const day = (days: number) => new Date(ago(days).toISOString().slice(0, 10));
   try {
-    const user = await db.user.create({ data: { email, passwordHash: '!login-disabled' } });
+    const user = await db.user.create({ data: { username: name, passwordHash: '!login-disabled' } });
     const make = (settings?: { retentionDays: number }) => db.device.create({
       data: { userId: user.id, name: 'R', model: 'm', androidVersion: '10', tokenHash: randomUUID(), ...(settings && { settings: { create: settings } }) },
     });
@@ -37,7 +37,7 @@ test('retention deletes only data older than each device setting', async () => {
       assert.equal(await db.consentRecord.count({ where }), 1);
     }
   } finally {
-    await db.user.deleteMany({ where: { email } });
+    await db.user.deleteMany({ where: { username: name } });
     await app.close();
   }
 });

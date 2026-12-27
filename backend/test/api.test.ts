@@ -16,18 +16,18 @@ test('auth and data isolation', async () => {
     });
     return { status: r.status, cookie: r.headers.get('set-cookie')?.split(';')[0] ?? '', json: (await r.json()) as any };
   };
-  const emails = [0, 1].map(() => `t-${randomUUID()}@devicescope.test`);
+  const names = [0, 1].map(() => `t_${randomUUID().slice(0, 8)}`);
   const password = randomUUID();
   try {
     assert.equal((await call('GET', '/devices')).status, 401);
-    const a = await call('POST', '/auth/register', '', { email: emails[0], password });
-    const b = await call('POST', '/auth/register', '', { email: emails[1], password });
+    const a = await call('POST', '/auth/register', '', { username: names[0], password });
+    const b = await call('POST', '/auth/register', '', { username: names[1], password });
     assert.equal(a.status, 201);
     assert.equal(b.status, 201);
-    assert.equal((await call('POST', '/auth/login', '', { email: emails[0], password: 'wrong-password-123' })).status, 401);
+    assert.equal((await call('POST', '/auth/login', '', { username: names[0], password: 'wrong-password-123' })).status, 401);
     assert.deepEqual((await call('GET', '/devices', a.cookie)).json.data, []); // empty state
 
-    const user = await db.user.findUniqueOrThrow({ where: { email: emails[0] } });
+    const user = await db.user.findUniqueOrThrow({ where: { username: names[0] } });
     const d = await db.device.create({ data: { userId: user.id, name: 'A', model: 'm', androidVersion: '10', tokenHash: randomUUID() } });
     assert.equal((await call('GET', `/devices/${d.id}`, b.cookie)).status, 404);
     assert.equal((await call('PATCH', `/devices/${d.id}`, b.cookie, { name: 'x' })).status, 404);
@@ -44,7 +44,7 @@ test('auth and data isolation', async () => {
     assert.equal((await call('POST', '/auth/logout', a.cookie)).status, 200);
     assert.equal((await call('GET', '/auth/me', a.cookie)).status, 401);
   } finally {
-    await db.user.deleteMany({ where: { email: { in: emails } } });
+    await db.user.deleteMany({ where: { username: { in: names } } });
     await app.close();
   }
 });
@@ -56,14 +56,14 @@ test('registration, CSRF, bad hashes, rate limit, expiry', async () => {
   const base = `${await app.getUrl()}/api/v1`;
   const post = (path: string, body: object, headers: Record<string, string> = { 'x-requested-with': 'devicescope' }) =>
     fetch(base + path, { method: 'POST', body: JSON.stringify(body), headers: { 'content-type': 'application/json', ...headers } });
-  const email = `t-${randomUUID()}@devicescope.test`;
-  const creds = { email, password: 'long-test-password' };
+  const name = `t_${randomUUID().slice(0, 8)}`;
+  const creds = { username: name, password: 'long-test-password' };
   try {
     assert.equal((await post('/auth/register', creds)).status, 403);
     assert.equal((await post('/auth/login', creds, {})).status, 403);
     assert.equal((await post('/auth/login', creds, { 'x-requested-with': 'devicescope', origin: 'https://evil.test' })).status, 403);
 
-    const user = await db.user.create({ data: { email, passwordHash: 'zz:not-a-hash' } });
+    const user = await db.user.create({ data: { username: name, passwordHash: 'zz:not-a-hash' } });
     for (let i = 0; i < 5; i++) assert.equal((await post('/auth/login', creds)).status, 401);
     assert.equal((await post('/auth/login', creds)).status, 429);
 
@@ -75,7 +75,7 @@ test('registration, CSRF, bad hashes, rate limit, expiry', async () => {
     await app.get(SessionCleanup).run();
     assert.equal(await db.session.count({ where: { userId: user.id } }), 0);
   } finally {
-    await db.user.deleteMany({ where: { email } });
+    await db.user.deleteMany({ where: { username: name } });
     await app.close();
   }
 });

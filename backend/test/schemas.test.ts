@@ -21,10 +21,10 @@ test('GUID and datetime', () => {
   no(batch, loc({ latitude: '1' }));
   no(batch, loc({ latitude: NaN }));
 });
-test('email', () => {
-  assert.equal(credentials.safeParse({ email: 'A.b+c@Example.COM', password: 'x'.repeat(12) }).data?.email, 'a.b+c@example.com');
-  for (const email of ['a', 'a@b', 'a..b@x.com', '.a@x.com', ' a@x.com', 'a@x.com ', 'é@x.com', 'a@x_y.com'])
-    no(credentials, { email, password: 'x'.repeat(12) });
+test('username', () => {
+  assert.equal(credentials.safeParse({ username: 'Ali_01.x', password: 'x'.repeat(12) }).data?.username, 'ali_01.x');
+  for (const username of ['abc', '1abc', 'a b c', 'a@x.com', 'علی‌رضا', 'a'.repeat(31), ' abcd', 'abcd '])
+    no(credentials, { username, password: 'x'.repeat(12) });
 });
 test('trim, strip and strict', () => {
   assert.deepEqual(rename.safeParse({ name: '  a  ', extra: 1 }).data, { name: 'a' });

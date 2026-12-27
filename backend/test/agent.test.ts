@@ -20,7 +20,7 @@ async function setup() {
     return { status: r.status, data: ((await r.json()) as any).data };
   };
   const token = randomBytes(32).toString('hex');
-  const user = await db.user.create({ data: { email: `t-${randomUUID()}@devicescope.test`, passwordHash: '!' } });
+  const user = await db.user.create({ data: { username: `t_${randomUUID().slice(0, 8)}`, passwordHash: '!' } });
   await db.session.create({ data: { userId: user.id, refreshHash: sha(token), expiresAt: new Date(Date.now() + 60_000) } });
   const owner = { cookie: `ds_session=${token}`, 'x-requested-with': 'devicescope' };
   const code = async () => (await call('POST', '/devices/pairing-code', owner)).data.code as string;

@@ -9,7 +9,8 @@ datasource db {
 
 model User {
   id           String        @id @default(uuid()) @db.Uuid
-  email        String        @unique // the API stores it lowercased
+  username     String        @unique // lowercase, never changed
+  recoveryHash String        @default("") @map("recovery_hash")
   passwordHash String        @map("password_hash")
   createdAt    DateTime      @default(now()) @map("created_at") @db.Timestamptz(3)
   demoUsedAt   DateTime?     @map("demo_used_at") @db.Timestamptz(3)

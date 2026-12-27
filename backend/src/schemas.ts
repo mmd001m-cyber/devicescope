@@ -2,7 +2,14 @@
 import { z } from 'zod';
 import { today, validZone } from './consent-time';
 
-export const credentials = z.object({ email: z.string().email().toLowerCase(), password: z.string().min(12).max(128) });
+// Stored lowercase, unique in the database, and never changed after registration.
+export const username = z.string().toLowerCase().regex(/^[a-z][a-z0-9_.]{3,29}$/);
+const password = z.string().min(12).max(128);
+export const credentials = z.object({ username, password });
+export const usernameQuery = z.object({ username }).strict();
+const words = z.string().max(200).transform((v) => v.trim().toLowerCase().split(/\s+/).join(' '));
+export const recovery = z.object({ username, words, newPassword: password }).strict();
+export const passwordOnly = z.object({ password: z.string().min(1).max(128) }).strict();
 export const passwordChange = z.object({ currentPassword: z.string().min(1).max(128), newPassword: z.string().min(12).max(128) }).strict();
 export const login = credentials.extend({ remember: z.boolean().optional() });
 export const pairingRequest = z.object({ demo: z.boolean().optional() }).strict();

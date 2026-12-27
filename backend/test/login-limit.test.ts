@@ -9,9 +9,9 @@ test('failed logins from one IP do not lock the account for another IP', async (
   const { app } = await createApp();
   await app.listen(0, '127.0.0.1');
   const url = `${await app.getUrl()}/api/v1/auth/login`;
-  const email = `l-${randomUUID()}@devicescope.test`;
+  const name = `l_${randomUUID().slice(0, 8)}`;
   const login = async (ip: string) => (await fetch(url, {
-    method: 'POST', body: JSON.stringify({ email, password: 'wrong-password-123' }),
+    method: 'POST', body: JSON.stringify({ username: name, password: 'wrong-password-123' }),
     headers: { 'content-type': 'application/json', 'x-requested-with': 'devicescope', 'x-forwarded-for': ip },
   })).status;
   try {

@@ -7,19 +7,19 @@ test('read APIs: ownership, date range and pagination', async () => {
   const { app, db } = await createApp();
   await app.listen(0, '127.0.0.1');
   const base = `${await app.getUrl()}/api/v1`;
-  const emails = [0, 1].map(() => `d-${randomUUID()}@devicescope.test`);
+  const names = [0, 1].map(() => `d_${randomUUID().slice(0, 8)}`);
   const get = async (path: string, cookie = '') => {
     const r = await fetch(base + path, { headers: { cookie } });
     return { status: r.status, data: ((await r.json()) as any).data };
   };
-  const signIn = async (email: string) => {
+  const signIn = async (name: string) => {
     const token = randomBytes(32).toString('hex');
-    const user = await db.user.create({ data: { email, passwordHash: '!login-disabled' } });
+    const user = await db.user.create({ data: { username: name, passwordHash: '!login-disabled' } });
     await db.session.create({ data: { userId: user.id, refreshHash: createHash('sha256').update(token).digest('hex'), expiresAt: new Date(Date.now() + 60_000) } });
     return { id: user.id, cookie: `ds_session=${token}` };
   };
   try {
-    const [a, b] = [await signIn(emails[0]), await signIn(emails[1])];
+    const [a, b] = [await signIn(names[0]), await signIn(names[1])];
     const { id } = await db.device.create({ data: { userId: a.id, name: 'D', model: 'm', androidVersion: '10', tokenHash: randomUUID() } });
     const times = [1, 2, 3].map((h) => new Date(Date.now() - h * 3_600_000));
     for (const t of times) {
@@ -47,7 +47,7 @@ test('read APIs: ownership, date range and pagination', async () => {
       assert.equal(ranged.items.length, 2);
     }
   } finally {
-    await db.user.deleteMany({ where: { email: { in: emails } } });
+    await db.user.deleteMany({ where: { username: { in: names } } });
     await app.close();
   }
 });
