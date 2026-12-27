@@ -32,3 +32,28 @@ Database: unchanged. Phase 2 schema, migrations, seed, verify, scripts and compo
 - backend/tsconfig.json
 
 Removed: none
+
+# Milestone 2A
+Session auth (writes need x-requested-with): POST devices/pairing-code -> {code, expiresAt} (10 min, single use);
+POST devices/:id/revoke-token; GET|PATCH devices/:id/settings (features can only be switched off; retentionDays 1-365; syncIntervalMin 60-1440);
+GET devices/:id/sync-status.
+No auth: POST pairing {code,name,model,androidVersion} -> {deviceId, token}.
+Device auth (Authorization: Bearer token): GET agent/settings; POST agent/consent {feature: appUsage|location|activity, granted, noticeVersion};
+POST agent/sync {batchId, usage?, locations?, events?} -> {accepted, duplicates, rejected, replayed}; max 200 per list.
+Event types: boot, screen_on, screen_off, permission_changed. Disabled features are not stored (counted as rejected).
+Database: additive migration 20261227000000_m2a.
+Not in 2A: queries, pagination, deletion, CSV, retention cleanup (retentionDays is stored but not enforced), Android app.
+Limits: the server cannot prove consent was given on screen; records queued while consent was off are not filtered by time after re-enabling.
+
+# Milestone 2A corrections
+- App usage: one row per device, app, date; the client sends the cumulative daily total. A larger total updates the row (accepted); equal or smaller is a duplicate.
+- sync_logs.rejected added (migration 20261227010000_m2a_fixes); a repeated batchId returns the original three counts.
+- Usage date must be a real IANA-zone date, not in the future, under 365 days old; 0..90,000,000 ms. An invalid item rejects the whole batch (400).
+- Consent windows: location and events are stored only if the feature is on now AND was on at the record's timestamp.
+  Daily usage needs consent from the start of that day with no revocation during it, so the day consent is first given is never stored.
+- Limits: windows use server receipt time against device timestamps (clock skew matters). If the phone revokes while offline, the server learns late, so the Android app must stop collecting immediately and clear queued data.
+
+## Production requirement: HTTPS
+HTTPS is mandatory in production. Bearer tokens, pairing codes and session cookies must never travel over plain HTTP.
+Terminate TLS at the reverse proxy, keep the backend port private, do not serve the API on port 80 (a redirect cannot protect a token already sent),
+set NODE_ENV=production and TRUST_PROXY. The Android app must refuse http URLs. The backend code does not enforce TLS itself.

@@ -4,6 +4,7 @@ import { NestFactory } from '@nestjs/core';
 import { PrismaClient } from '@prisma/client';
 import { allowedOrigins, AuthController, AuthGuard, SessionCleanup } from './auth';
 import { Envelope, Errors } from './common';
+import { AgentController, DeviceGuard, DeviceSettingsController, PairingController } from './device';
 import { DevicesController } from './devices';
 
 class PrismaShutdown implements OnApplicationShutdown {
@@ -14,9 +15,9 @@ class PrismaShutdown implements OnApplicationShutdown {
 export async function createApp() {
   const db = new PrismaClient();
   @Module({
-    controllers: [AuthController, DevicesController],
+    controllers: [AuthController, DevicesController, PairingController, DeviceSettingsController, AgentController],
     providers: [
-      { provide: PrismaClient, useValue: db }, AuthGuard, SessionCleanup,
+      { provide: PrismaClient, useValue: db }, AuthGuard, DeviceGuard, SessionCleanup,
       { provide: PrismaShutdown, useFactory: () => new PrismaShutdown(db) },
     ],
   })

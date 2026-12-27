@@ -83,3 +83,7 @@ Migration اولیه همراه پروژه است.
 ## فاز ۳ (در حال انجام)
 
 اجرا: `cd backend && npm run build && npm start` — تست: `npm test`. فهرست API در `PHASE-3-REPORT.md`.
+
+## مرحله ۲الف
+
+اتصال دستگاه، رضایت و دریافت داده. جزئیات در `PHASE-3-REPORT.md`. پیش از اجرا: `npx prisma migrate deploy`.

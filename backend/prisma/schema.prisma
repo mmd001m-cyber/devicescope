@@ -60,6 +60,7 @@ model Device {
   events         ActivityEvent[]
   syncLogs       SyncLog[]
   permissions    UserPermission[]
+  tokenRevokedAt DateTime?        @map("token_revoked_at") @db.Timestamptz(3)
   settings       UserSettings?
   consents       ConsentRecord[]
   @@index([userId])
@@ -140,6 +141,7 @@ model SyncLog {
   status     String
   accepted   Int       @default(0)
   duplicates Int       @default(0)
+  rejected   Int       @default(0)
   pending    Int       @default(0)
   error      String?
   startedAt  DateTime  @map("started_at") @db.Timestamptz(3)
@@ -167,6 +169,8 @@ model UserSettings {
   locationIntervalMin Int      @default(15) @map("location_interval_min")
   locationEnabled     Boolean  @default(false) @map("location_enabled")
   callLogEnabled      Boolean  @default(false) @map("call_log_enabled")
+  appUsageEnabled     Boolean  @default(false) @map("app_usage_enabled")
+  activityEnabled     Boolean  @default(false) @map("activity_enabled")
   syncPaused          Boolean  @default(false) @map("sync_paused")
   retentionDays       Int      @default(30) @map("retention_days")
   updatedAt           DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)

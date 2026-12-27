@@ -1,9 +1,10 @@
-import { Body, CanActivate, ConflictException, Controller, ExecutionContext, ForbiddenException, Get, HttpCode, HttpException, Injectable, OnModuleDestroy, OnModuleInit, Post, Req, Res, UnauthorizedException, UseGuards } from '@nestjs/common';
+import { Body, CanActivate, ConflictException, Controller, ExecutionContext, ForbiddenException, Get, HttpCode, Injectable, OnModuleDestroy, OnModuleInit, Post, Req, Res, UnauthorizedException, UseGuards } from '@nestjs/common';
 import { PrismaClient } from '@prisma/client';
 import type { Request, Response } from 'express';
 import { createHash, randomBytes, scrypt, timingSafeEqual } from 'node:crypto';
 import { z } from 'zod';
 import { parse } from './common';
+import { RateLimiter } from './limit';
 
 // OWASP scrypt profile: N=2^15, r=8, p=3 (32 MiB per hash), 16-byte salt, 64-byte key.
 const PARAMS = { N: 32768, r: 8, p: 3, maxmem: 64 * 1024 * 1024 };
@@ -69,17 +70,8 @@ export class AuthGuard implements CanActivate {
 
 @Controller('auth')
 export class AuthController {
-  // In memory: the documented deployment runs exactly one backend container.
-  private hits = new Map<string, { n: number; reset: number }>();
+  private limiter = new RateLimiter();
   constructor(private db: PrismaClient) {}
-
-  private limit(key: string, max: number) {
-    const now = Date.now();
-    if (this.hits.size > 10_000) for (const [k, v] of this.hits) if (v.reset < now) this.hits.delete(k);
-    let h = this.hits.get(key);
-    if (!h || h.reset < now) this.hits.set(key, (h = { n: 0, reset: now + 15 * 60_000 }));
-    if (++h.n > max) throw new HttpException('Too many attempts', 429);
-  }
 
   private async start(userId: string, res: Response) {
     const token = randomBytes(32).toString('hex');
@@ -90,7 +82,7 @@ export class AuthController {
   @Post('register')
   async register(@Body() body: unknown, @Req() req: Request, @Res({ passthrough: true }) res: Response) {
     csrf(req);
-    this.limit(`ip:${req.ip}`, 20);
+    this.limiter.hit(`ip:${req.ip}`, 20);
     if (process.env.ALLOW_REGISTRATION !== 'true') throw new ForbiddenException('Registration is closed');
     const { email, password } = parse(credentials, body);
     if (await this.db.user.findUnique({ where: { email } })) throw new ConflictException('Cannot register');
@@ -102,9 +94,9 @@ export class AuthController {
   @Post('login') @HttpCode(200)
   async login(@Body() body: unknown, @Req() req: Request, @Res({ passthrough: true }) res: Response) {
     csrf(req);
-    this.limit(`ip:${req.ip}`, 20);
+    this.limiter.hit(`ip:${req.ip}`, 20);
     const { email, password } = parse(credentials, body);
-    this.limit(`email:${email}`, 5);
+    this.limiter.hit(`email:${email}`, 5);
     const user = await this.db.user.findUnique({ where: { email } });
     if (!(await matches(password, user?.passwordHash)) || !user) throw new UnauthorizedException('Wrong email or password');
     await this.start(user.id, res);

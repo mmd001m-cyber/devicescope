@@ -1,14 +1,11 @@
-# Test report (build environment, no network)
-
+# Test report, Milestone 2A corrections
 | command or check | actual result |
 |---|---|
-| npm install --package-lock-only (in backend) | FAILED, no registry access; no lockfile produced |
-| TypeScript transpileModule on 6 src/test files | passed (syntax only, no types) |
-| yaml.safe_load on both workflows | passed |
-| byte comparison with devicescope-phase2-v4.zip | Phase 2 schema, migrations, scripts, compose identical |
-| npm ci, npm run typecheck, npm run build, npm test | NOT RUN |
-| db:seed, db:verify, docker compose | NOT RUN here |
+| npm ci | FAILED: no network in the build environment |
+| TypeScript transpileModule (device, consent-time, agent.test) | passed, syntax only |
+| consent-time.ts day-window assertions, run with Node | passed (6 cases) |
+| earlier migrations and M1 api.test.ts unchanged since M2A | confirmed by git diff |
+| prisma validate, generate, migrate, db:seed, db:verify, typecheck, build, npm test | NOT RUN |
 
-Phase 2 success on GitHub was reported by the owner; its log was not reviewed here.
-
-To run (PostgreSQL up, in backend/): npm ci && npx prisma migrate deploy && npm run db:seed && npm run db:seed && npm run db:verify && npm run typecheck && npm run build && npm test
+Status: not verified. In backend/, with PostgreSQL running:
+npm ci && npx prisma validate && npx prisma generate && npx prisma migrate deploy && npm run db:seed && npm run db:verify && npm run typecheck && npm run build && npm test
