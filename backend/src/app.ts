@@ -6,6 +6,7 @@ import { allowedOrigins, AuthController, AuthGuard, SessionCleanup } from './aut
 import { Envelope, Errors } from './common';
 import { AgentController, DeviceGuard, DeviceSettingsController, PairingController } from './device';
 import { DevicesController } from './devices';
+import { RetentionCleanup } from './retention';
 
 class PrismaShutdown implements OnApplicationShutdown {
   constructor(private db: PrismaClient) {}
@@ -17,7 +18,7 @@ export async function createApp() {
   @Module({
     controllers: [AuthController, DevicesController, PairingController, DeviceSettingsController, AgentController],
     providers: [
-      { provide: PrismaClient, useValue: db }, AuthGuard, DeviceGuard, SessionCleanup,
+      { provide: PrismaClient, useValue: db }, AuthGuard, DeviceGuard, SessionCleanup, RetentionCleanup,
       { provide: PrismaShutdown, useFactory: () => new PrismaShutdown(db) },
     ],
   })
