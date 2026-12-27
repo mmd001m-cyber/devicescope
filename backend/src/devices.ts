@@ -4,7 +4,7 @@ import { rename } from './schemas';
 import { AuthGuard, Authed } from './auth';
 import { parse } from './common';
 
-const select = { id: true, name: true, model: true, androidVersion: true, lastSeenAt: true, lastSyncAt: true } as const;
+const select = { id: true, name: true, model: true, androidVersion: true, lastSeenAt: true, lastSyncAt: true, demo: true, demoEndsAt: true } as const;
 
 @Controller('devices')
 @UseGuards(AuthGuard)

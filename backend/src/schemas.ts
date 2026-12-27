@@ -4,6 +4,9 @@ import { today, validZone } from './consent-time';
 
 export const credentials = z.object({ email: z.string().email().toLowerCase(), password: z.string().min(12).max(128) });
 export const passwordChange = z.object({ currentPassword: z.string().min(1).max(128), newPassword: z.string().min(12).max(128) }).strict();
+export const login = credentials.extend({ remember: z.boolean().optional() });
+export const pairingRequest = z.object({ demo: z.boolean().optional() }).strict();
+export const sosTest = z.object({ clientEventId: z.guid() }).strict();
 export const rename = z.object({ name: z.string().trim().min(1).max(60) });
 
 // Zod 3 behaviour kept: seconds are required.

@@ -1,9 +1,10 @@
-import { Inject, Body, CanActivate, Controller, ExecutionContext, Get, HttpCode, Injectable, NotFoundException, Param, ParseUUIDPipe, Patch, Post, Req, UnauthorizedException, UseGuards } from '@nestjs/common';
+import { Inject, Body, CanActivate, ConflictException, Controller, ForbiddenException, ExecutionContext, Get, HttpCode, Injectable, NotFoundException, Param, ParseUUIDPipe, Patch, Post, Req, UnauthorizedException, UseGuards } from '@nestjs/common';
 import { Prisma, PrismaClient } from '@prisma/client';
 import type { Request } from 'express';
 import { createHash, randomBytes } from 'node:crypto';
-import { consent, envelope, pair, splitBatch, webSettings } from './schemas';
+import { consent, envelope, pair, pairingRequest, sosTest, splitBatch, webSettings } from './schemas';
 import { audit } from './audit';
+import { DEMO_MS, DEMO_UPLOAD_GRACE_MS, inDemoWindow } from './demo';
 import { AuthGuard, Authed } from './auth';
 import { parse } from './common';
 import { RateLimiter } from './limit';
@@ -38,12 +39,15 @@ export class PairingController {
   constructor(@Inject(PrismaClient) private db: PrismaClient) {}
 
   @Post('devices/pairing-code') @UseGuards(AuthGuard)
-  async code(@Req() req: Authed) {
+  async code(@Body() body: unknown, @Req() req: Authed) {
+    const { demo = false } = parse(pairingRequest, body ?? {});
+    if (demo && (await this.db.user.findUnique({ where: { id: req.userId } }))?.demoUsedAt)
+      throw new ConflictException('Demo already used');
     const code = randomBytes(6).toString('hex').toUpperCase();
     const expiresAt = new Date(Date.now() + 10 * 60_000);
     await this.db.$transaction([
       this.db.pairingCode.deleteMany({ where: { userId: req.userId } }),
-      this.db.pairingCode.create({ data: { codeHash: sha(code), userId: req.userId, expiresAt } }),
+      this.db.pairingCode.create({ data: { codeHash: sha(code), userId: req.userId, expiresAt, demo } }),
     ]);
     return { code, expiresAt };
   }
@@ -57,10 +61,15 @@ export class PairingController {
       const codeHash = sha(code);
       const { count } = await tx.pairingCode.updateMany({ where: { codeHash, usedAt: null, expiresAt: { gt: new Date() } }, data: { usedAt: new Date() } });
       if (!count) throw new UnauthorizedException('Invalid or expired code');
-      const { userId } = await tx.pairingCode.findUniqueOrThrow({ where: { codeHash } });
-      const d = await tx.device.create({ data: { ...info, userId, tokenHash: sha(token), settings: { create: {} } } });
+      const { userId, demo } = await tx.pairingCode.findUniqueOrThrow({ where: { codeHash } });
+      if (demo) {
+        // One demo per account; the conditional update settles concurrent pairings.
+        const used = await tx.user.updateMany({ where: { id: userId, demoUsedAt: null }, data: { demoUsedAt: new Date() } });
+        if (!used.count) throw new ConflictException('Demo already used');
+      }
+      const d = await tx.device.create({ data: { ...info, demo, userId, tokenHash: sha(token), settings: { create: {} } } });
       await tx.auditLog.create({ data: { userId, deviceId: d.id, action: 'device.pair' } });
-      return { deviceId: d.id, token };
+      return { deviceId: d.id, token, demo };
     });
   }
 
@@ -111,8 +120,23 @@ export class DeviceSettingsController {
 export class AgentController {
   constructor(@Inject(PrismaClient) private db: PrismaClient) {}
 
-  @Get('settings') settings(@Req() req: DeviceReq) {
-    return this.db.userSettings.upsert({ where: { deviceId: req.deviceId }, update: {}, create: { deviceId: req.deviceId } });
+  @Get('settings') async settings(@Req() req: DeviceReq) {
+    const { deviceId } = req;
+    const settings = await this.db.userSettings.upsert({ where: { deviceId }, update: {}, create: { deviceId } });
+    const { demo, demoEndsAt } = await this.db.device.findUniqueOrThrow({ where: { id: deviceId } });
+    return { ...settings, demo, demoEndsAt };
+  }
+
+  // A test only: it is recorded for the panel and no message is sent to anyone.
+  @Post('sos-test') @HttpCode(200)
+  async sos(@Body() body: unknown, @Req() req: DeviceReq) {
+    const { clientEventId } = parse(sosTest, body);
+    const { deviceId } = req;
+    const d = await this.db.device.findUniqueOrThrow({ where: { id: deviceId } });
+    const now = new Date();
+    if (!d.demo || !inDemoWindow(d.demoEndsAt, now.getTime())) throw new ForbiddenException('No active demo');
+    await this.db.activityEvent.createMany({ data: [{ deviceId, clientEventId, type: 'sos_test', occurredAt: now, payload: {} }], skipDuplicates: true });
+    return { delivered: false, test: true };
   }
 
   @Post('consent') @HttpCode(200)
@@ -125,6 +149,13 @@ export class AgentController {
       // A switch-off made offline counts from when it happened; a future phone clock is capped.
       const decidedAt = reported ? new Date(Math.min(Date.parse(reported), now.getTime())) : now;
       const record = { deviceId, feature, noticeVersion };
+      const device = await tx.device.findUniqueOrThrow({ where: { id: deviceId } });
+      if (granted && device.demo) {
+        if (feature === 'appUsage') throw new ForbiddenException('Not part of the demo');
+        if (device.demoEndsAt && device.demoEndsAt <= now) throw new ForbiddenException('Demo ended');
+        // The three minutes start at the first permission, not while the screens are being read.
+        if (!device.demoEndsAt) await tx.device.update({ where: { id: deviceId }, data: { demoEndsAt: new Date(now.getTime() + DEMO_MS) } });
+      }
       await tx.consentRecord.create({ data: { ...record, granted, decidedAt } });
       if (!granted) {
         // A switch-off always leaves the feature off, even if a later grant arrived before it.
@@ -158,10 +189,12 @@ export class AgentController {
         let accepted = 0, duplicates = 0, rejected = invalid.length;
         const records = await tx.consentRecord.findMany({ where: { deviceId }, orderBy: { decidedAt: 'asc' } });
         const history = (f: Feature) => records.filter((r) => r.feature === f);
+        const open = !device.demo || (!!device.demoEndsAt && Date.now() <= device.demoEndsAt.getTime() + DEMO_UPLOAD_GRACE_MS);
+        const timely = (ms: number) => !device.demo || (open && inDemoWindow(device.demoEndsAt, ms));
 
         const usageHistory = history('appUsage');
         for (const u of usage) {
-          if (!s?.appUsageEnabled || !grantedForDay(usageHistory, u.date, u.timezone)) { rejected++; continue; }
+          if (device.demo || !s?.appUsageEnabled || !grantedForDay(usageHistory, u.date, u.timezone)) { rejected++; continue; }
           const where = { deviceId, packageName: u.packageName, usageDate: new Date(u.date) };
           const values = { timezone: u.timezone, foregroundMs: u.foregroundMs, lastUsedAt: u.lastUsedAt, offline: u.offline };
           // One row per device, app and day holding the largest daily total seen.
@@ -171,11 +204,11 @@ export class AgentController {
         }
 
         const locationHistory = history('location');
-        const places = s?.locationEnabled ? locations.filter((l) => grantedAt(locationHistory, Date.parse(l.recordedAt))) : [];
+        const places = s?.locationEnabled ? locations.filter((l) => timely(Date.parse(l.recordedAt)) && grantedAt(locationHistory, Date.parse(l.recordedAt))) : [];
         const savedPlaces = await tx.location.createMany({ data: places.map((l) => ({ ...l, deviceId })), skipDuplicates: true });
 
         const activityHistory = history('activity');
-        const allowed = s?.activityEnabled ? events.filter((e) => grantedAt(activityHistory, Date.parse(e.occurredAt))) : [];
+        const allowed = s?.activityEnabled ? events.filter((e) => timely(Date.parse(e.occurredAt)) && grantedAt(activityHistory, Date.parse(e.occurredAt))) : [];
         const savedEvents = await tx.activityEvent.createMany({
           data: allowed.map((e) => ({ deviceId, clientEventId: e.clientEventId, type: e.type, occurredAt: e.occurredAt, payload: e.payload as Prisma.InputJsonValue, offline: e.offline })),
           skipDuplicates: true,

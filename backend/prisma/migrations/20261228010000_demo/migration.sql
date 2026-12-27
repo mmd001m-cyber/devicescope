@@ -1,0 +1,3 @@
+ALTER TABLE "users" ADD COLUMN "demo_used_at" TIMESTAMPTZ(3);
+ALTER TABLE "pairing_codes" ADD COLUMN "demo" BOOLEAN NOT NULL DEFAULT false;
+ALTER TABLE "devices" ADD COLUMN "demo" BOOLEAN NOT NULL DEFAULT false, ADD COLUMN "demo_ends_at" TIMESTAMPTZ(3);

@@ -2,7 +2,7 @@ import { Inject, Body, CanActivate, ConflictException, Controller, ExecutionCont
 import { Prisma, PrismaClient } from '@prisma/client';
 import type { Request, Response } from 'express';
 import { createHash, randomBytes, scrypt, timingSafeEqual } from 'node:crypto';
-import { credentials, passwordChange } from './schemas';
+import { credentials, login as loginInput, passwordChange } from './schemas';
 import { audit } from './audit';
 import { parse } from './common';
 import { RateLimiter } from './limit';
@@ -15,6 +15,7 @@ const derive = (p: string, salt: Buffer) =>
 const sha = (s: string) => createHash('sha256').update(s).digest('hex');
 const COOKIE = 'ds_session';
 const TTL = 7 * 86_400_000;
+const REMEMBER_TTL = 30 * 86_400_000;
 export type Authed = Request & { userId: string; sessionId: string };
 
 async function hash(password: string) {
@@ -73,10 +74,10 @@ export class AuthController {
   private limiter = new RateLimiter();
   constructor(@Inject(PrismaClient) private db: PrismaClient) {}
 
-  private async start(userId: string, res: Response) {
+  private async start(userId: string, res: Response, ttl = TTL) {
     const token = randomBytes(32).toString('hex');
-    await this.db.session.create({ data: { userId, refreshHash: sha(token), expiresAt: new Date(Date.now() + TTL) } });
-    res.cookie(COOKIE, token, { httpOnly: true, sameSite: 'strict', secure: process.env.NODE_ENV === 'production', maxAge: TTL, path: '/' });
+    await this.db.session.create({ data: { userId, refreshHash: sha(token), expiresAt: new Date(Date.now() + ttl) } });
+    res.cookie(COOKIE, token, { httpOnly: true, sameSite: 'strict', secure: process.env.NODE_ENV === 'production', maxAge: ttl, path: '/' });
   }
 
   @Post('register')
@@ -100,13 +101,13 @@ export class AuthController {
   async login(@Body() body: unknown, @Req() req: Request, @Res({ passthrough: true }) res: Response) {
     csrf(req);
     this.limiter.hit(`ip:${req.ip}`, 20);
-    const { email, password } = parse(credentials, body);
+    const { email, password, remember } = parse(loginInput, body);
     // Per email and IP, so a stranger cannot lock the owner out. The wider cap slows distributed guessing.
     this.limiter.hit(`email-ip:${email}:${req.ip}`, 5);
     this.limiter.hit(`email:${email}`, 100);
     const user = await this.db.user.findUnique({ where: { email } });
     if (!(await matches(password, user?.passwordHash)) || !user) throw new UnauthorizedException('Wrong email or password');
-    await this.start(user.id, res);
+    await this.start(user.id, res, remember ? REMEMBER_TTL : TTL);
     await audit(this.db, { userId: user.id, ip: req.ip }, 'auth.login');
     return { email };
   }
