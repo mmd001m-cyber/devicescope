@@ -41,3 +41,9 @@ export const webSettings = z.object({
   appUsageEnabled: z.literal(false), locationEnabled: z.literal(false), activityEnabled: z.literal(false),
   syncPaused: z.boolean(), syncIntervalMin: z.number().int().min(60).max(1440), retentionDays: z.number().int().min(1).max(365),
 }).partial().strict();
+
+// Query strings of the read APIs. from/to are inclusive.
+const page = { limit: z.coerce.number().int().min(1).max(200).default(50), cursor: id.optional() };
+const instant = z.string().datetime({ offset: true });
+export const usageQuery = z.object({ ...page, from: z.string().date().optional(), to: z.string().date().optional() }).strict();
+export const timeQuery = z.object({ ...page, from: instant.optional(), to: instant.optional() }).strict();
