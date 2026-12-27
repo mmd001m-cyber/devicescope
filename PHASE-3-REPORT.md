@@ -57,3 +57,9 @@ Limits: the server cannot prove consent was given on screen; records queued whil
 HTTPS is mandatory in production. Bearer tokens, pairing codes and session cookies must never travel over plain HTTP.
 Terminate TLS at the reverse proxy, keep the backend port private, do not serve the API on port 80 (a redirect cannot protect a token already sent),
 set NODE_ENV=production and TRUST_PROXY. The Android app must refuse http URLs. The backend code does not enforce TLS itself.
+
+# Hardening 1
+Added: POST auth/password, POST auth/logout-all, audit entries for login, logout, password change, data views and device settings.
+Changed: an invalid record in agent/sync no longer rejects the whole batch with 400; it is counted in `rejected` and listed in `invalid`.
+Since milestone 2A, the read APIs, pagination and retention cleanup have been implemented (the "Not in 2A" list above is historical).
+No database migration.

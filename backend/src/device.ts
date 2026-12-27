@@ -2,7 +2,8 @@ import { Inject, Body, CanActivate, Controller, ExecutionContext, Get, HttpCode,
 import { Prisma, PrismaClient } from '@prisma/client';
 import type { Request } from 'express';
 import { createHash, randomBytes } from 'node:crypto';
-import { batch, consent, pair, webSettings } from './schemas';
+import { consent, envelope, pair, splitBatch, webSettings } from './schemas';
+import { audit } from './audit';
 import { AuthGuard, Authed } from './auth';
 import { parse } from './common';
 import { RateLimiter } from './limit';
@@ -94,6 +95,7 @@ export class DeviceSettingsController {
       await lockDevice(tx, deviceId);
       const settings = await tx.userSettings.upsert({ where: { deviceId }, update: data, create: { deviceId, ...data } });
       await tx.consentRecord.createMany({ data: off.map((feature) => ({ deviceId, feature, granted: false, noticeVersion: 'web-revoke', decidedAt: new Date() })) });
+      await audit(tx, req, 'device.settings', deviceId, data);
       return settings;
     });
   }
@@ -137,13 +139,13 @@ export class AgentController {
 
   @Post('sync') @HttpCode(200)
   async sync(@Body() body: unknown, @Req() req: DeviceReq) {
-    const { batchId, usage = [], locations = [], events = [] } = parse(batch, body);
+    const { batchId, usage, locations, events, invalid } = splitBatch(parse(envelope, body));
     const { deviceId } = req;
     const startedAt = new Date();
     const key = { deviceId_batchId: { deviceId, batchId } };
     const previous = () => this.db.syncLog.findUnique({ where: key });
     const replay = (l: { accepted: number; duplicates: number; rejected: number }) =>
-      ({ accepted: l.accepted, duplicates: l.duplicates, rejected: l.rejected, replayed: true });
+      ({ accepted: l.accepted, duplicates: l.duplicates, rejected: l.rejected, invalid, replayed: true });
     const seen = await previous();
     if (seen) return replay(seen);
     try {
@@ -153,7 +155,7 @@ export class AgentController {
         const device = await tx.device.findUnique({ where: { id: deviceId } });
         if (!device || device.revokedAt || device.tokenRevokedAt) throw new UnauthorizedException();
         const s = await tx.userSettings.findUnique({ where: { deviceId } });
-        let accepted = 0, duplicates = 0, rejected = 0;
+        let accepted = 0, duplicates = 0, rejected = invalid.length;
         const records = await tx.consentRecord.findMany({ where: { deviceId }, orderBy: { decidedAt: 'asc' } });
         const history = (f: Feature) => records.filter((r) => r.feature === f);
 
@@ -184,7 +186,7 @@ export class AgentController {
         const finishedAt = new Date();
         await tx.syncLog.create({ data: { deviceId, batchId, status: rejected ? 'partial' : 'success', accepted, duplicates, rejected, startedAt, finishedAt } });
         await tx.device.update({ where: { id: deviceId }, data: { lastSyncAt: finishedAt } });
-        return { accepted, duplicates, rejected, replayed: false };
+        return { accepted, duplicates, rejected, invalid, replayed: false };
       });
     } catch (e) {
       // A concurrent retry of the same batch won the unique key.

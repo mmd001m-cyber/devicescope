@@ -100,7 +100,7 @@ scenario('repeated app usage, invalid dates and values', async (c) => {
   const rows = await c.db.appUsage.findMany({ where: { deviceId: d.deviceId } });
   assert.deepEqual(rows.map((r) => Number(r.foregroundMs)), [2000]);
   for (const bad of [usage(day(-2)), usage(day(400)), usage(day(1), -1), usage(day(1), 90_000_001)])
-    assert.equal((await d.sync({ usage: [bad] })).status, 400);
+    assert.equal((await d.sync({ usage: [bad] })).data.invalid.length, 1);
 });
 scenario('replayed partial batch returns the original counts', async (c) => {
   const d = await c.device();
@@ -109,7 +109,7 @@ scenario('replayed partial batch returns the original counts', async (c) => {
   const batchId = randomUUID();
   const body = { locations: [p, p], usage: [usage(day(1))] };
   const first = (await d.sync(body, batchId)).data;
-  assert.deepEqual(first, { accepted: 1, duplicates: 1, rejected: 1, replayed: false });
+  assert.deepEqual(first, { accepted: 1, duplicates: 1, rejected: 1, invalid: [], replayed: false });
   assert.deepEqual((await d.sync(body, batchId)).data, { ...first, replayed: true });
 });
 scenario('device rate limit', async (c) => {

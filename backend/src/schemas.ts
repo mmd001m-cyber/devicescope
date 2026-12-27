@@ -3,6 +3,7 @@ import { z } from 'zod';
 import { today, validZone } from './consent-time';
 
 export const credentials = z.object({ email: z.string().email().toLowerCase(), password: z.string().min(12).max(128) });
+export const passwordChange = z.object({ currentPassword: z.string().min(1).max(128), newPassword: z.string().min(12).max(128) }).strict();
 export const rename = z.object({ name: z.string().trim().min(1).max(60) });
 
 // Zod 3 behaviour kept: seconds are required.
@@ -15,27 +16,44 @@ const id = z.guid();
 const offline = z.boolean().optional();
 const event = <T extends string, P extends z.ZodRawShape>(type: T, payload: P) =>
   z.object({ clientEventId: id, occurredAt: time, offline, type: z.literal(type), payload: z.object(payload).strict() }).strict();
-export const batch = z.object({
-  batchId: id,
-  usage: z.array(z.object({
-    packageName: z.string().regex(/^[A-Za-z][\w.]{1,254}$/),
-    date: z.string().date(),
-    timezone: z.string().min(1).max(64).refine(validZone),
-    foregroundMs: z.number().int().min(0).max(90_000_000),
-    lastUsedAt: time.optional(),
-    offline,
-  }).strict().refine((u) => validZone(u.timezone) && u.date <= today(u.timezone) && Date.now() - Date.parse(u.date) < 365 * 86_400_000))
-    .max(200).optional(),
-  locations: z.array(z.object({
-    clientEventId: id, recordedAt: time, offline,
-    latitude: z.number().min(-90).max(90), longitude: z.number().min(-180).max(180),
-    accuracyM: z.number().min(0).max(100_000).optional(),
-  }).strict()).max(200).optional(),
-  events: z.array(z.discriminatedUnion('type', [
-    event('boot', {}), event('screen_on', {}), event('screen_off', {}),
-    event('permission_changed', { permission: z.enum(['usage', 'location']), granted: z.boolean() }),
-  ])).max(200).optional(),
+const usageItem = z.object({
+  packageName: z.string().regex(/^[A-Za-z][\w.]{1,254}$/),
+  date: z.string().date(),
+  timezone: z.string().min(1).max(64).refine(validZone),
+  foregroundMs: z.number().int().min(0).max(90_000_000),
+  lastUsedAt: time.optional(),
+  offline,
+}).strict().refine((u) => validZone(u.timezone) && u.date <= today(u.timezone) && Date.now() - Date.parse(u.date) < 365 * 86_400_000);
+const locationItem = z.object({
+  clientEventId: id, recordedAt: time, offline,
+  latitude: z.number().min(-90).max(90), longitude: z.number().min(-180).max(180),
+  accuracyM: z.number().min(0).max(100_000).optional(),
 }).strict();
+const eventItem = z.discriminatedUnion('type', [
+  event('boot', {}), event('screen_on', {}), event('screen_off', {}),
+  event('permission_changed', { permission: z.enum(['usage', 'location']), granted: z.boolean() }),
+]);
+const list = <T extends z.ZodType>(item: T) => z.array(item).max(200).optional();
+export const batch = z.object({ batchId: id, usage: list(usageItem), locations: list(locationItem), events: list(eventItem) }).strict();
+// The sync API checks the envelope as a whole and each record on its own,
+// so one bad record cannot block the rest of the phone's queue.
+export const envelope = z.object({ batchId: id, usage: list(z.unknown()), locations: list(z.unknown()), events: list(z.unknown()) }).strict();
+export function splitBatch({ batchId, usage = [], locations = [], events = [] }: z.infer<typeof envelope>) {
+  const invalid: { list: 'usage' | 'locations' | 'events'; index: number }[] = [];
+  const valid = <T>(name: 'usage' | 'locations' | 'events', item: z.ZodType<T>, rows: unknown[]) =>
+    rows.flatMap((row, index) => {
+      const r = item.safeParse(row);
+      if (!r.success) invalid.push({ list: name, index });
+      return r.success ? [r.data] : [];
+    });
+  return {
+    batchId,
+    usage: valid('usage', usageItem, usage),
+    locations: valid('locations', locationItem, locations),
+    events: valid('events', eventItem, events),
+    invalid,
+  };
+}
 export const consent = z.object({ feature: z.enum(['appUsage', 'location', 'activity']), granted: z.boolean(), noticeVersion: z.string().min(1).max(20), decidedAt: time.optional() }).strict()
   // Only a switch-off may be backdated; a grant always counts from when the server receives it.
   .refine((c) => !c.granted || c.decidedAt === undefined);

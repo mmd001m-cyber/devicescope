@@ -3,6 +3,7 @@ import { PrismaClient } from '@prisma/client';
 import { AuthGuard, Authed } from './auth';
 import { parse } from './common';
 import { timeQuery, usageQuery } from './schemas';
+import { audit } from './audit';
 
 const range = (from?: string, to?: string) =>
   from || to ? { ...(from && { gte: new Date(from) }), ...(to && { lte: new Date(to) }) } : undefined;
@@ -26,6 +27,7 @@ export class DeviceDataController {
   @Get('usage') async usage(@Param('id', ParseUUIDPipe) deviceId: string, @Query() query: unknown, @Req() req: Authed) {
     const { from, to, limit, cursor } = parse(usageQuery, query);
     await this.own(deviceId, req.userId);
+    await audit(this.db, req, 'data.usage.view', deviceId);
     const rows = await this.db.appUsage.findMany({
       where: { deviceId, usageDate: range(from, to) },
       orderBy: [{ usageDate: 'desc' }, { id: 'desc' }],
@@ -39,6 +41,7 @@ export class DeviceDataController {
   @Get('locations') async locations(@Param('id', ParseUUIDPipe) deviceId: string, @Query() query: unknown, @Req() req: Authed) {
     const { from, to, limit, cursor } = parse(timeQuery, query);
     await this.own(deviceId, req.userId);
+    await audit(this.db, req, 'data.locations.view', deviceId);
     const rows = await this.db.location.findMany({
       where: { deviceId, recordedAt: range(from, to) },
       orderBy: [{ recordedAt: 'desc' }, { id: 'desc' }],
@@ -51,6 +54,7 @@ export class DeviceDataController {
   @Get('events') async events(@Param('id', ParseUUIDPipe) deviceId: string, @Query() query: unknown, @Req() req: Authed) {
     const { from, to, limit, cursor } = parse(timeQuery, query);
     await this.own(deviceId, req.userId);
+    await audit(this.db, req, 'data.events.view', deviceId);
     const rows = await this.db.activityEvent.findMany({
       where: { deviceId, occurredAt: range(from, to) },
       orderBy: [{ occurredAt: 'desc' }, { id: 'desc' }],

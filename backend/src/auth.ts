@@ -1,8 +1,9 @@
 import { Inject, Body, CanActivate, ConflictException, Controller, ExecutionContext, ForbiddenException, Get, HttpCode, Injectable, OnModuleDestroy, OnModuleInit, Post, Req, Res, UnauthorizedException, UseGuards } from '@nestjs/common';
-import { PrismaClient } from '@prisma/client';
+import { Prisma, PrismaClient } from '@prisma/client';
 import type { Request, Response } from 'express';
 import { createHash, randomBytes, scrypt, timingSafeEqual } from 'node:crypto';
-import { credentials } from './schemas';
+import { credentials, passwordChange } from './schemas';
+import { audit } from './audit';
 import { parse } from './common';
 import { RateLimiter } from './limit';
 
@@ -85,7 +86,12 @@ export class AuthController {
     if (process.env.ALLOW_REGISTRATION !== 'true') throw new ForbiddenException('Registration is closed');
     const { email, password } = parse(credentials, body);
     if (await this.db.user.findUnique({ where: { email } })) throw new ConflictException('Cannot register');
-    const user = await this.db.user.create({ data: { email, passwordHash: await hash(password) } });
+    const passwordHash = await hash(password);
+    // Two requests can pass the check above at once; the unique index decides.
+    const user = await this.db.user.create({ data: { email, passwordHash } }).catch((e) => {
+      if (e instanceof Prisma.PrismaClientKnownRequestError && e.code === 'P2002') throw new ConflictException('Cannot register');
+      throw e;
+    });
     await this.start(user.id, res);
     return { email };
   }
@@ -101,6 +107,7 @@ export class AuthController {
     const user = await this.db.user.findUnique({ where: { email } });
     if (!(await matches(password, user?.passwordHash)) || !user) throw new UnauthorizedException('Wrong email or password');
     await this.start(user.id, res);
+    await audit(this.db, { userId: user.id, ip: req.ip }, 'auth.login');
     return { email };
   }
 
@@ -112,6 +119,34 @@ export class AuthController {
   @Post('logout') @HttpCode(200) @UseGuards(AuthGuard)
   async logout(@Req() req: Authed, @Res({ passthrough: true }) res: Response) {
     await this.db.session.update({ where: { id: req.sessionId }, data: { revokedAt: new Date() } });
+    await audit(this.db, req, 'auth.logout');
     res.clearCookie(COOKIE, { path: '/' });
+  }
+
+  @Post('logout-all') @HttpCode(200) @UseGuards(AuthGuard)
+  async logoutAll(@Req() req: Authed, @Res({ passthrough: true }) res: Response) {
+    await this.db.$transaction(async (tx) => {
+      await tx.session.updateMany({ where: { userId: req.userId, revokedAt: null }, data: { revokedAt: new Date() } });
+      await tx.pairingCode.deleteMany({ where: { userId: req.userId } });
+      await audit(tx, req, 'auth.logout-all');
+    });
+    res.clearCookie(COOKIE, { path: '/' });
+  }
+
+  // Keeps the current session and ends every other one.
+  @Post('password') @HttpCode(200) @UseGuards(AuthGuard)
+  async password(@Body() body: unknown, @Req() req: Authed) {
+    this.limiter.hit(`password:${req.userId}`, 5);
+    const { currentPassword, newPassword } = parse(passwordChange, body);
+    const user = await this.db.user.findUniqueOrThrow({ where: { id: req.userId } });
+    // 403, not 401: the session is still valid.
+    if (!(await matches(currentPassword, user.passwordHash))) throw new ForbiddenException('Wrong password');
+    const passwordHash = await hash(newPassword);
+    await this.db.$transaction(async (tx) => {
+      await tx.user.update({ where: { id: req.userId }, data: { passwordHash } });
+      await tx.session.updateMany({ where: { userId: req.userId, id: { not: req.sessionId }, revokedAt: null }, data: { revokedAt: new Date() } });
+      await tx.pairingCode.deleteMany({ where: { userId: req.userId } });
+      await audit(tx, req, 'auth.password-change');
+    });
   }
 }
