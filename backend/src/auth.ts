@@ -1,8 +1,8 @@
-import { Body, CanActivate, ConflictException, Controller, ExecutionContext, ForbiddenException, Get, HttpCode, Injectable, OnModuleDestroy, OnModuleInit, Post, Req, Res, UnauthorizedException, UseGuards } from '@nestjs/common';
+import { Inject, Body, CanActivate, ConflictException, Controller, ExecutionContext, ForbiddenException, Get, HttpCode, Injectable, OnModuleDestroy, OnModuleInit, Post, Req, Res, UnauthorizedException, UseGuards } from '@nestjs/common';
 import { PrismaClient } from '@prisma/client';
 import type { Request, Response } from 'express';
 import { createHash, randomBytes, scrypt, timingSafeEqual } from 'node:crypto';
-import { z } from 'zod';
+import { credentials } from './schemas';
 import { parse } from './common';
 import { RateLimiter } from './limit';
 
@@ -14,7 +14,6 @@ const derive = (p: string, salt: Buffer) =>
 const sha = (s: string) => createHash('sha256').update(s).digest('hex');
 const COOKIE = 'ds_session';
 const TTL = 7 * 86_400_000;
-const credentials = z.object({ email: z.string().email().toLowerCase(), password: z.string().min(12).max(128) });
 export type Authed = Request & { userId: string; sessionId: string };
 
 async function hash(password: string) {
@@ -41,7 +40,7 @@ function csrf(req: Request) {
 @Injectable()
 export class SessionCleanup implements OnModuleInit, OnModuleDestroy {
   private timer?: NodeJS.Timeout;
-  constructor(private db: PrismaClient) {}
+  constructor(@Inject(PrismaClient) private db: PrismaClient) {}
   run() {
     return this.db.session.deleteMany({ where: { OR: [{ expiresAt: { lt: new Date() } }, { revokedAt: { not: null } }] } });
   }
@@ -55,7 +54,7 @@ export class SessionCleanup implements OnModuleInit, OnModuleDestroy {
 
 @Injectable()
 export class AuthGuard implements CanActivate {
-  constructor(private db: PrismaClient) {}
+  constructor(@Inject(PrismaClient) private db: PrismaClient) {}
   async canActivate(ctx: ExecutionContext) {
     const req = ctx.switchToHttp().getRequest<Authed>();
     csrf(req);
@@ -71,7 +70,7 @@ export class AuthGuard implements CanActivate {
 @Controller('auth')
 export class AuthController {
   private limiter = new RateLimiter();
-  constructor(private db: PrismaClient) {}
+  constructor(@Inject(PrismaClient) private db: PrismaClient) {}
 
   private async start(userId: string, res: Response) {
     const token = randomBytes(32).toString('hex');

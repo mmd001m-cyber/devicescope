@@ -1,16 +1,15 @@
-import { Body, Controller, Delete, Get, NotFoundException, Param, ParseUUIDPipe, Patch, Req, UseGuards } from '@nestjs/common';
+import { Inject, Body, Controller, Delete, Get, NotFoundException, Param, ParseUUIDPipe, Patch, Req, UseGuards } from '@nestjs/common';
 import { Prisma, PrismaClient } from '@prisma/client';
-import { z } from 'zod';
+import { rename } from './schemas';
 import { AuthGuard, Authed } from './auth';
 import { parse } from './common';
 
 const select = { id: true, name: true, model: true, androidVersion: true, lastSeenAt: true, lastSyncAt: true } as const;
-const rename = z.object({ name: z.string().trim().min(1).max(60) });
 
 @Controller('devices')
 @UseGuards(AuthGuard)
 export class DevicesController {
-  constructor(private db: PrismaClient) {}
+  constructor(@Inject(PrismaClient) private db: PrismaClient) {}
 
   // Every query is scoped to the session's user; client-sent user IDs are never read.
   private async own(id: string, userId: string) {

@@ -1,11 +1,8 @@
-# Test report, Milestone 2A corrections
-| command or check | actual result |
+# Test report, candidate v3
+| check | result |
 |---|---|
-| npm ci | FAILED: no network in the build environment |
-| TypeScript transpileModule (device, consent-time, agent.test) | passed, syntax only |
-| consent-time.ts day-window assertions, run with Node | passed (6 cases) |
-| earlier migrations and M1 api.test.ts unchanged since M2A | confirmed by git diff |
-| prisma validate, generate, migrate, db:seed, db:verify, typecheck, build, npm test | NOT RUN |
-
-Status: not verified. In backend/, with PostgreSQL running:
-npm ci && npx prisma validate && npx prisma generate && npx prisma migrate deploy && npm run db:seed && npm run db:verify && npm run typecheck && npm run build && npm test
+| schemas.test.ts against Zod 3.25.76 (baseline uuid() expression substituted) | 4 passed, 0 failed (executed) |
+| schemas.test.ts against zod/v4 bundled in 3.25.76 (NOT 4.6.7) | 4 passed, 0 failed (executed) |
+| check-lock.cjs (v2 fixtures) | executed earlier: rejects missing, low, wrong |
+| npm registry / package-lock update | FAILED (ENOTFOUND); lockfile is still the old one |
+| Zod 4.6.7, Prisma overrides, NestJS startup, migrations, seed, typecheck, build, API tests, npm audit | NOT RUN |

@@ -1,0 +1,115 @@
+name: security-verify
+
+on:
+  push:
+    branches:
+      - 'security/**'
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: devicescope
+          POSTGRES_DB: devicescope
+          POSTGRES_HOST_AUTH_METHOD: trust
+        ports:
+          - '5432:5432'
+        options: >-
+          --health-cmd "pg_isready -U devicescope"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      DATABASE_URL: postgresql://devicescope@127.0.0.1:5432/devicescope?schema=public
+    defaults:
+      run:
+        working-directory: backend
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          package-manager-cache: false
+
+      - name: Check committed lockfile
+        id: check
+        run: node ../scripts/check-lock.cjs .
+
+      - name: Install dependencies
+        id: install
+        run: |
+          cp .env.example .env
+          npm ci
+
+      - name: Verify Prisma config dependencies
+        run: |
+          trap 'rm -f prisma.config.ts' EXIT
+          printf '%s' 'import { defineConfig } from "@prisma/config";' > prisma.config.ts
+          printf '%s' 'export default defineConfig({ schema: "prisma/schema.prisma" });' >> prisma.config.ts
+          npx prisma validate --config prisma.config.ts
+
+      - name: Validate and generate Prisma Client
+        run: |
+          npx prisma validate
+          npx prisma generate
+
+      - name: Apply and verify migrations
+        run: |
+          npx prisma migrate deploy
+          npx prisma migrate status
+          npx prisma migrate diff --from-url "$DATABASE_URL" --to-schema-datamodel prisma/schema.prisma --exit-code
+
+      - name: Seed and verify database
+        id: seed
+        run: |
+          npm run db:seed
+          npm run db:seed
+          npm run db:verify
+
+      - name: Typecheck
+        run: npm run typecheck
+
+      - name: Build
+        run: npm run build
+
+      - name: Pure schema tests
+        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
+        run: npm run test:pure
+
+      - name: Backend integration tests
+        if: ${{ !cancelled() && steps.seed.outcome == 'success' }}
+        run: npm test
+
+      - name: Security audit
+        id: audit
+        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
+        run: npm audit
+
+      - name: Save audit report
+        if: always() && steps.install.outcome == 'success'
+        run: npm audit --json > ../audit-after.json || true
+
+      - name: Write CI report
+        if: always()
+        run: echo "See individual GitHub Actions step results above." > ../ci-report.md
+
+      - name: Upload security results
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: security-result
+          path: |
+            ci-report.md
+            audit-after.json
+            backend/package-lock.json
+          if-no-files-found: warn
