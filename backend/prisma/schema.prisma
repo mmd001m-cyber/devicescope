@@ -86,6 +86,7 @@ model AppUsage {
   timezone     String
   foregroundMs BigInt    @map("foreground_ms")
   lastUsedAt   DateTime? @map("last_used_at") @db.Timestamptz(3)
+  offline Boolean @default(false) // recorded while the phone had no connection
   device       Device    @relation(fields: [deviceId], references: [id], onDelete: Cascade)
   @@unique([deviceId, packageName, usageDate])
   @@index([deviceId, usageDate])
@@ -100,6 +101,7 @@ model Location {
   longitude     Float
   accuracyM     Float?   @map("accuracy_m") @db.Real
   recordedAt    DateTime @map("recorded_at") @db.Timestamptz(3)
+  offline Boolean @default(false) // recorded while the phone had no connection
   device        Device   @relation(fields: [deviceId], references: [id], onDelete: Cascade)
   @@unique([deviceId, clientEventId])
   @@index([deviceId, recordedAt(sort: Desc)])
@@ -127,6 +129,7 @@ model ActivityEvent {
   type          String
   payload       Json
   occurredAt    DateTime @map("occurred_at") @db.Timestamptz(3)
+  offline Boolean @default(false) // recorded while the phone had no connection
   device        Device   @relation(fields: [deviceId], references: [id], onDelete: Cascade)
   @@unique([deviceId, clientEventId])
   @@index([deviceId, occurredAt(sort: Desc)])
@@ -165,13 +168,12 @@ model UserPermission {
 
 model UserSettings {
   deviceId            String   @id @map("device_id") @db.Uuid
-  syncIntervalMin     Int      @default(240) @map("sync_interval_min")
+  syncIntervalMin     Int      @default(60) @map("sync_interval_min")
   locationIntervalMin Int      @default(15) @map("location_interval_min")
   locationEnabled     Boolean  @default(false) @map("location_enabled")
   callLogEnabled      Boolean  @default(false) @map("call_log_enabled")
   appUsageEnabled     Boolean  @default(false) @map("app_usage_enabled")
   activityEnabled     Boolean  @default(false) @map("activity_enabled")
-  syncPaused          Boolean  @default(false) @map("sync_paused")
   retentionDays       Int      @default(30) @map("retention_days")
   updatedAt           DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
   device              Device   @relation(fields: [deviceId], references: [id], onDelete: Cascade)

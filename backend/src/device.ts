@@ -1,4 +1,4 @@
-import { Inject, Body, CanActivate, ConflictException, Controller, ExecutionContext, Get, HttpCode, Injectable, NotFoundException, Param, ParseUUIDPipe, Patch, Post, Req, UnauthorizedException, UseGuards } from '@nestjs/common';
+import { Inject, Body, CanActivate, Controller, ExecutionContext, Get, HttpCode, Injectable, NotFoundException, Param, ParseUUIDPipe, Patch, Post, Req, UnauthorizedException, UseGuards } from '@nestjs/common';
 import { Prisma, PrismaClient } from '@prisma/client';
 import type { Request } from 'express';
 import { createHash, randomBytes } from 'node:crypto';
@@ -153,7 +153,6 @@ export class AgentController {
         const device = await tx.device.findUnique({ where: { id: deviceId } });
         if (!device || device.revokedAt || device.tokenRevokedAt) throw new UnauthorizedException();
         const s = await tx.userSettings.findUnique({ where: { deviceId } });
-        if (s?.syncPaused) throw new ConflictException('Sync is paused');
         let accepted = 0, duplicates = 0, rejected = 0;
         const records = await tx.consentRecord.findMany({ where: { deviceId }, orderBy: { decidedAt: 'asc' } });
         const history = (f: Feature) => records.filter((r) => r.feature === f);
@@ -162,7 +161,7 @@ export class AgentController {
         for (const u of usage) {
           if (!s?.appUsageEnabled || !grantedForDay(usageHistory, u.date, u.timezone)) { rejected++; continue; }
           const where = { deviceId, packageName: u.packageName, usageDate: new Date(u.date) };
-          const values = { timezone: u.timezone, foregroundMs: u.foregroundMs, lastUsedAt: u.lastUsedAt };
+          const values = { timezone: u.timezone, foregroundMs: u.foregroundMs, lastUsedAt: u.lastUsedAt, offline: u.offline };
           // One row per device, app and day holding the largest daily total seen.
           let { count } = await tx.appUsage.createMany({ data: [{ ...where, ...values }], skipDuplicates: true });
           if (!count) ({ count } = await tx.appUsage.updateMany({ where: { ...where, foregroundMs: { lt: u.foregroundMs } }, data: values }));
@@ -176,7 +175,7 @@ export class AgentController {
         const activityHistory = history('activity');
         const allowed = s?.activityEnabled ? events.filter((e) => grantedAt(activityHistory, Date.parse(e.occurredAt))) : [];
         const savedEvents = await tx.activityEvent.createMany({
-          data: allowed.map((e) => ({ deviceId, clientEventId: e.clientEventId, type: e.type, occurredAt: e.occurredAt, payload: e.payload as Prisma.InputJsonValue })),
+          data: allowed.map((e) => ({ deviceId, clientEventId: e.clientEventId, type: e.type, occurredAt: e.occurredAt, payload: e.payload as Prisma.InputJsonValue, offline: e.offline })),
           skipDuplicates: true,
         });
         accepted += savedPlaces.count + savedEvents.count;

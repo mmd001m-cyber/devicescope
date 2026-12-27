@@ -150,21 +150,27 @@ scenario('late switch-off still wins over an earlier-received grant; grants cann
   assert.equal((await d.sync({ locations: [point()] })).data.rejected, 1);
 });
 // Holds the device row the way a change does, so the sync has to wait and then see the result.
-const syncDuring = async (c: Ctx, d: Awaited<ReturnType<Ctx['device']>>, change: 'revoke' | 'pause') => {
+scenario('sync overlapping revoke stores nothing', async (c) => {
+  const d = await c.device();
+  await d.consent('location', true);
   let pending!: ReturnType<typeof d.sync>;
   await c.db.$transaction(async (tx) => {
     await lockDevice(tx, d.deviceId);
-    if (change === 'revoke') await tx.device.update({ where: { id: d.deviceId }, data: { tokenRevokedAt: new Date() } });
-    else await tx.userSettings.update({ where: { deviceId: d.deviceId }, data: { syncPaused: true } });
+    await tx.device.update({ where: { id: d.deviceId }, data: { tokenRevokedAt: new Date() } });
     pending = d.sync({ locations: [point()] });
     await new Promise((r) => setTimeout(r, 500));
   });
-  return pending;
-};
-for (const [change, status] of [['revoke', 401], ['pause', 409]] as const)
-  scenario(`sync overlapping ${change} stores nothing`, async (c) => {
-    const d = await c.device();
-    await d.consent('location', true);
-    assert.equal((await syncDuring(c, d, change)).status, status);
-    assert.equal(await c.db.location.count({ where: { deviceId: d.deviceId } }), 0);
-  });
+  assert.equal((await pending).status, 401);
+  assert.equal(await c.db.location.count({ where: { deviceId: d.deviceId } }), 0);
+});
+scenario('offline records keep their time and tag; sync cannot be paused', async (c) => {
+  const d = await c.device();
+  await d.consent('location', true);
+  await c.db.consentRecord.updateMany({ where: { deviceId: d.deviceId }, data: { decidedAt: daysAgo(2) } });
+  const recordedAt = new Date(Date.now() - 14 * 3_600_000).toISOString();
+  assert.equal((await d.sync({ locations: [{ ...point(recordedAt), offline: true }, point()] })).data.accepted, 2);
+  const read = await c.call('GET', `/devices/${d.deviceId}/locations`, c.owner);
+  assert.deepEqual(read.data.items.map((r: any) => r.offline), [false, true]);
+  assert.equal(read.data.items[1].recordedAt, recordedAt);
+  assert.equal((await c.call('PATCH', `/devices/${d.deviceId}/settings`, c.owner, { syncPaused: true })).status, 400);
+});

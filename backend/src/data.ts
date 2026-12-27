@@ -29,7 +29,7 @@ export class DeviceDataController {
     const rows = await this.db.appUsage.findMany({
       where: { deviceId, usageDate: range(from, to) },
       orderBy: [{ usageDate: 'desc' }, { id: 'desc' }],
-      select: { id: true, packageName: true, usageDate: true, timezone: true, foregroundMs: true, lastUsedAt: true },
+      select: { id: true, packageName: true, usageDate: true, timezone: true, foregroundMs: true, lastUsedAt: true, offline: true },
       ...slice(limit, cursor),
     });
     // BigInt is not JSON serializable; daily totals are far below the safe integer limit.
@@ -42,7 +42,7 @@ export class DeviceDataController {
     const rows = await this.db.location.findMany({
       where: { deviceId, recordedAt: range(from, to) },
       orderBy: [{ recordedAt: 'desc' }, { id: 'desc' }],
-      select: { id: true, latitude: true, longitude: true, accuracyM: true, recordedAt: true },
+      select: { id: true, latitude: true, longitude: true, accuracyM: true, recordedAt: true, offline: true },
       ...slice(limit, cursor),
     });
     return page(rows, limit);
@@ -54,7 +54,7 @@ export class DeviceDataController {
     const rows = await this.db.activityEvent.findMany({
       where: { deviceId, occurredAt: range(from, to) },
       orderBy: [{ occurredAt: 'desc' }, { id: 'desc' }],
-      select: { id: true, type: true, payload: true, occurredAt: true },
+      select: { id: true, type: true, payload: true, occurredAt: true, offline: true },
       ...slice(limit, cursor),
     });
     return page(rows, limit);

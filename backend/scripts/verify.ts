@@ -19,7 +19,7 @@ async function main() {
     const s = device.settings!;
     assert.deepEqual(
       [s.syncIntervalMin, s.locationIntervalMin, s.retentionDays, s.locationEnabled, s.callLogEnabled],
-      [240, 15, 30, false, false],
+      [60, 15, 30, false, false],
     );
     console.log('OK  default settings');
 
