@@ -95,7 +95,9 @@ export class AuthController {
     csrf(req);
     this.limiter.hit(`ip:${req.ip}`, 20);
     const { email, password } = parse(credentials, body);
-    this.limiter.hit(`email:${email}`, 5);
+    // Per email and IP, so a stranger cannot lock the owner out. The wider cap slows distributed guessing.
+    this.limiter.hit(`email-ip:${email}:${req.ip}`, 5);
+    this.limiter.hit(`email:${email}`, 100);
     const user = await this.db.user.findUnique({ where: { email } });
     if (!(await matches(password, user?.passwordHash)) || !user) throw new UnauthorizedException('Wrong email or password');
     await this.start(user.id, res);
