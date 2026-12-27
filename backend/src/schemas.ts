@@ -34,7 +34,9 @@ export const batch = z.object({
     event('permission_changed', { permission: z.enum(['usage', 'location']), granted: z.boolean() }),
   ])).max(200).optional(),
 }).strict();
-export const consent = z.object({ feature: z.enum(['appUsage', 'location', 'activity']), granted: z.boolean(), noticeVersion: z.string().min(1).max(20) }).strict();
+export const consent = z.object({ feature: z.enum(['appUsage', 'location', 'activity']), granted: z.boolean(), noticeVersion: z.string().min(1).max(20), decidedAt: time.optional() }).strict()
+  // Only a switch-off may be backdated; a grant always counts from when the server receives it.
+  .refine((c) => !c.granted || c.decidedAt === undefined);
 export const pair = z.object({ code: z.string().regex(/^[A-F0-9]{12}$/), name: z.string().trim().min(1).max(60), model: z.string().min(1).max(60), androidVersion: z.string().min(1).max(20) }).strict();
 // The web panel may only switch features off; switching on happens on the phone.
 export const webSettings = z.object({

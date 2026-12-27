@@ -7,6 +7,8 @@ import { AuthGuard, Authed } from './auth';
 import { parse } from './common';
 import { RateLimiter } from './limit';
 import { grantedAt, grantedForDay } from './consent-time';
+import { lockDevice } from './lock';
+import { purgeAfterRevoke } from './revoke';
 
 const sha = (s: string) => createHash('sha256').update(s).digest('hex');
 const FEATURES = { appUsage: 'appUsageEnabled', location: 'locationEnabled', activity: 'activityEnabled' } as const;
@@ -88,11 +90,12 @@ export class DeviceSettingsController {
     const data = parse(webSettings, body);
     await this.own(deviceId, req.userId);
     const off = (Object.keys(FEATURES) as Feature[]).filter((f) => data[FEATURES[f]] === false);
-    const [settings] = await this.db.$transaction([
-      this.db.userSettings.upsert({ where: { deviceId }, update: data, create: { deviceId, ...data } }),
-      this.db.consentRecord.createMany({ data: off.map((feature) => ({ deviceId, feature, granted: false, noticeVersion: 'web-revoke', decidedAt: new Date() })) }),
-    ]);
-    return settings;
+    return this.db.$transaction(async (tx) => {
+      await lockDevice(tx, deviceId);
+      const settings = await tx.userSettings.upsert({ where: { deviceId }, update: data, create: { deviceId, ...data } });
+      await tx.consentRecord.createMany({ data: off.map((feature) => ({ deviceId, feature, granted: false, noticeVersion: 'web-revoke', decidedAt: new Date() })) });
+      return settings;
+    });
   }
   @Get('sync-status') async status(@Param('id', ParseUUIDPipe) deviceId: string, @Req() req: Authed) {
     const { lastSyncAt, lastSeenAt, tokenRevokedAt } = await this.own(deviceId, req.userId);
@@ -112,13 +115,24 @@ export class AgentController {
 
   @Post('consent') @HttpCode(200)
   async consent(@Body() body: unknown, @Req() req: DeviceReq) {
-    const { feature, granted, noticeVersion } = parse(consent, body);
+    const { feature, granted, noticeVersion, decidedAt: reported } = parse(consent, body);
     const { deviceId } = req;
-    const data = { [FEATURES[feature]]: granted };
-    await this.db.$transaction([
-      this.db.userSettings.upsert({ where: { deviceId }, update: data, create: { deviceId, ...data } }),
-      this.db.consentRecord.create({ data: { deviceId, feature, granted, noticeVersion, decidedAt: new Date() } }),
-    ]);
+    await this.db.$transaction(async (tx) => {
+      await lockDevice(tx, deviceId);
+      const now = new Date();
+      // A switch-off made offline counts from when it happened; a future phone clock is capped.
+      const decidedAt = reported ? new Date(Math.min(Date.parse(reported), now.getTime())) : now;
+      const record = { deviceId, feature, noticeVersion };
+      await tx.consentRecord.create({ data: { ...record, granted, decidedAt } });
+      if (!granted) {
+        // A switch-off always leaves the feature off, even if a later grant arrived before it.
+        const latest = await tx.consentRecord.findFirst({ where: { deviceId, feature }, orderBy: { decidedAt: 'desc' } });
+        if (latest?.granted) await tx.consentRecord.create({ data: { ...record, granted: false, decidedAt: now } });
+      }
+      const data = { [FEATURES[feature]]: granted };
+      await tx.userSettings.upsert({ where: { deviceId }, update: data, create: { deviceId, ...data } });
+      if (reported) await purgeAfterRevoke(tx, deviceId, feature, decidedAt);
+    });
   }
 
   @Post('sync') @HttpCode(200)
@@ -134,6 +148,10 @@ export class AgentController {
     if (seen) return replay(seen);
     try {
       return await this.db.$transaction(async (tx) => {
+        await lockDevice(tx, deviceId);
+        // Checked again under the lock: the guard ran before a concurrent revoke may have finished.
+        const device = await tx.device.findUnique({ where: { id: deviceId } });
+        if (!device || device.revokedAt || device.tokenRevokedAt) throw new UnauthorizedException();
         const s = await tx.userSettings.findUnique({ where: { deviceId } });
         if (s?.syncPaused) throw new ConflictException('Sync is paused');
         let accepted = 0, duplicates = 0, rejected = 0;

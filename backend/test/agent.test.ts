@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import { test } from 'node:test';
 import { createApp } from '../src/app';
+import { lockDevice } from '../src/lock';
 
 const sha = (s: string) => createHash('sha256').update(s).digest('hex');
 const now = () => new Date().toISOString();
@@ -125,3 +126,45 @@ scenario('data is isolated between devices', async (c) => {
   assert.equal((await one.sync({ locations: [p] })).data.accepted, 1);
   assert.equal(await c.db.location.count({ where: { deviceId: two.deviceId } }), 0);
 });
+scenario('offline switch-off removes data recorded after it', async (c) => {
+  const d = await c.device();
+  for (const f of ['appUsage', 'location', 'activity']) await d.consent(f, true);
+  await c.db.consentRecord.updateMany({ where: { deviceId: d.deviceId }, data: { decidedAt: daysAgo(5) } });
+  const at = (n: number) => daysAgo(n).toISOString();
+  const event = (occurredAt: string) => ({ clientEventId: randomUUID(), occurredAt, type: 'boot', payload: {} });
+  const sent = await d.sync({ usage: [usage(day(4)), usage(day(1))], locations: [point(at(3)), point(at(1))], events: [event(at(3)), event(at(1))] });
+  assert.equal(sent.data.accepted, 6);
+  for (const feature of ['appUsage', 'location', 'activity'])
+    assert.equal((await c.call('POST', '/agent/consent', d.auth, { feature, granted: false, noticeVersion: '1', decidedAt: at(2) })).status, 200);
+  const where = { deviceId: d.deviceId };
+  assert.equal(await c.db.location.count({ where }), 1);
+  assert.equal(await c.db.activityEvent.count({ where }), 1);
+  assert.equal(await c.db.appUsage.count({ where }), 1);
+});
+scenario('late switch-off still wins over an earlier-received grant; grants cannot be backdated', async (c) => {
+  const d = await c.device();
+  await d.consent('location', true);
+  const body = { feature: 'location', noticeVersion: '1', decidedAt: daysAgo(1).toISOString() };
+  assert.equal((await c.call('POST', '/agent/consent', d.auth, { ...body, granted: true })).status, 400);
+  assert.equal((await c.call('POST', '/agent/consent', d.auth, { ...body, granted: false })).status, 200);
+  assert.equal((await d.sync({ locations: [point()] })).data.rejected, 1);
+});
+// Holds the device row the way a change does, so the sync has to wait and then see the result.
+const syncDuring = async (c: Ctx, d: Awaited<ReturnType<Ctx['device']>>, change: 'revoke' | 'pause') => {
+  let pending!: ReturnType<typeof d.sync>;
+  await c.db.$transaction(async (tx) => {
+    await lockDevice(tx, d.deviceId);
+    if (change === 'revoke') await tx.device.update({ where: { id: d.deviceId }, data: { tokenRevokedAt: new Date() } });
+    else await tx.userSettings.update({ where: { deviceId: d.deviceId }, data: { syncPaused: true } });
+    pending = d.sync({ locations: [point()] });
+    await new Promise((r) => setTimeout(r, 500));
+  });
+  return pending;
+};
+for (const [change, status] of [['revoke', 401], ['pause', 409]] as const)
+  scenario(`sync overlapping ${change} stores nothing`, async (c) => {
+    const d = await c.device();
+    await d.consent('location', true);
+    assert.equal((await syncDuring(c, d, change)).status, status);
+    assert.equal(await c.db.location.count({ where: { deviceId: d.deviceId } }), 0);
+  });
