@@ -1,0 +1,17 @@
+# Test server for a phone on the same network. Plain HTTP: never expose it to the internet.
+services:
+  db:
+    image: postgres:16-alpine
+    environment: { POSTGRES_USER: devicescope, POSTGRES_PASSWORD: dev_only_password, POSTGRES_DB: devicescope }
+    healthcheck: { test: ["CMD-SHELL", "pg_isready -U devicescope"], interval: 5s, retries: 10 }
+  api:
+    image: node:22
+    depends_on: { db: { condition: service_healthy } }
+    working_dir: /app
+    volumes: ["../backend:/app", "modules:/app/node_modules"]
+    environment:
+      DATABASE_URL: postgresql://devicescope:dev_only_password@db:5432/devicescope?schema=public
+      ALLOW_REGISTRATION: "true"
+    ports: ["4000:4000"]
+    command: sh -c "npm ci && npx prisma generate && npx prisma migrate deploy && npx tsc && node dist/src/main.js"
+volumes: { modules: {} }

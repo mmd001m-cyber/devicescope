@@ -69,7 +69,8 @@ export class PairingController {
       }
       const d = await tx.device.create({ data: { ...info, demo, userId, tokenHash: sha(token), settings: { create: {} } } });
       await tx.auditLog.create({ data: { userId, deviceId: d.id, action: 'device.pair' } });
-      return { deviceId: d.id, token, demo };
+      const { username: owner } = await tx.user.findUniqueOrThrow({ where: { id: userId } });
+      return { deviceId: d.id, token, demo, owner };
     });
   }
 
