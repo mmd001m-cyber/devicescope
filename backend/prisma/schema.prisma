@@ -18,6 +18,8 @@ model User {
   devices      Device[]
   pairingCodes PairingCode[]
   auditLogs    AuditLog[]
+  subscriptions Subscription[]
+  featureEntitlements FeatureEntitlement[]
   @@map("users")
 }
 
@@ -235,4 +237,53 @@ model DeviceFeatureRecord {
   @@unique([deviceId, clientEventId])
   @@index([deviceId, feature, occurredAt(sort: Desc)])
   @@map("device_feature_records")
+}
+
+model Plan {
+  id String @id @default(uuid()) @db.Uuid
+  code String @unique
+  title String
+  active Boolean @default(true)
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  features PlanFeature[]
+  subscriptions Subscription[]
+  @@map("plans")
+}
+
+model PlanFeature {
+  planId String @map("plan_id") @db.Uuid
+  feature String
+  enabled Boolean @default(true)
+  monthlyLimit Int? @map("monthly_limit")
+  plan Plan @relation(fields: [planId], references: [id], onDelete: Cascade)
+  @@id([planId, feature])
+  @@map("plan_features")
+}
+
+model Subscription {
+  id String @id @default(uuid()) @db.Uuid
+  userId String @map("user_id") @db.Uuid
+  planId String @map("plan_id") @db.Uuid
+  status String @default("pending")
+  startsAt DateTime @map("starts_at") @db.Timestamptz(3)
+  endsAt DateTime? @map("ends_at") @db.Timestamptz(3)
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+  plan Plan @relation(fields: [planId], references: [id], onDelete: Restrict)
+  @@index([userId, status, endsAt])
+  @@map("subscriptions")
+}
+
+model FeatureEntitlement {
+  id String @id @default(uuid()) @db.Uuid
+  userId String @map("user_id") @db.Uuid
+  feature String
+  enabled Boolean @default(false)
+  startsAt DateTime @map("starts_at") @db.Timestamptz(3)
+  endsAt DateTime? @map("ends_at") @db.Timestamptz(3)
+  source String @default("manual")
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+  @@unique([userId, feature])
+  @@index([userId, enabled, endsAt])
+  @@map("feature_entitlements")
 }
