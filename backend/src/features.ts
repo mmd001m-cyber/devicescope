@@ -8,6 +8,7 @@ import { DeviceGuard } from './device';
 import { grantedAt } from './consent-time';
 import { lockDevice } from './lock';
 import { featureRecordBatch, timeQuery } from './schemas';
+import { hasFeatureEntitlement } from './licensing';
 
 type FeatureKey = 'location' | 'screen' | 'microphone' | 'camera' | 'files' | 'gallery' | 'sms' | 'callLog' | 'contacts' | 'deviceInfo' | 'appInventory' | 'notifications' | 'activity' | 'deviceManagement';
 type DeviceRequest = Request & { deviceId: string };
@@ -40,8 +41,12 @@ export class AgentFeatureController {
 
   @Get()
   async status(@Req() req: DeviceRequest) {
+    const device = await this.db.device.findUniqueOrThrow({ where: { id: req.deviceId }, select: { userId: true } });
     const settings = await this.db.userSettings.upsert({ where: { deviceId: req.deviceId }, update: {}, create: { deviceId: req.deviceId } });
-    return catalog.map((f) => ({ ...f, enabled: Boolean((settings as unknown as Record<string, unknown>)[f.setting]) }));
+    return Promise.all(catalog.map(async (f) => {
+      const licensed = await hasFeatureEntitlement(this.db, device.userId, f.key);
+      return { ...f, licensed, enabled: licensed && Boolean((settings as unknown as Record<string, unknown>)[f.setting]) };
+    }));
   }
 
   // This endpoint accepts metadata only. Media bytes, message bodies, contact details and file contents
@@ -56,10 +61,12 @@ export class AgentFeatureController {
       if (device.demo) throw new ForbiddenException('Feature records are unavailable in demo mode');
       const settings = await tx.userSettings.findUnique({ where: { deviceId: req.deviceId } });
       const features = [...new Set(records.map((r) => r.feature))];
+      const licensed = new Set<string>();
+      for (const feature of features) if (await hasFeatureEntitlement(tx, device.userId, feature)) licensed.add(feature);
       const history = await tx.consentRecord.findMany({ where: { deviceId: req.deviceId, feature: { in: features } }, orderBy: { decidedAt: 'asc' } });
       const accepted = records.filter((r) => {
         const f = catalog.find((x) => x.key === r.feature)!;
-        return Boolean((settings as unknown as Record<string, unknown> | null)?.[f.setting]) &&
+        return licensed.has(r.feature) && Boolean((settings as unknown as Record<string, unknown> | null)?.[f.setting]) &&
           grantedAt(history.filter((h) => h.feature === r.feature), Date.parse(r.occurredAt));
       });
       const saved = await tx.deviceFeatureRecord.createMany({
