@@ -1,6 +1,10 @@
 package app.safefamily
 
+import android.Manifest
 import android.app.Activity
+import android.content.pm.PackageManager
+import android.net.Uri
+import android.provider.Settings
 import android.app.AlertDialog
 import android.graphics.Color
 import android.graphics.drawable.GradientDrawable
@@ -11,6 +15,9 @@ import android.widget.*
 import com.google.zxing.integration.android.IntentIntegrator
 import org.json.JSONObject
 import kotlin.concurrent.thread
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 
 /**
  * Safe Fam Target app.
@@ -23,6 +30,11 @@ class MainActivity : Activity() {
   private val accent = Color.rgb(43, 210, 178)
   private val surface = Color.rgb(17, 31, 49)
   private val defaultServer = "https://safefam-staging.14aug1995.workers.dev"
+
+  override fun onResume() {
+    super.onResume()
+    if (BuildConfig.DEBUG) recordPermissionChanges()
+  }
 
   override fun onCreate(state: Bundle?) {
     super.onCreate(state)
@@ -160,6 +172,81 @@ class MainActivity : Activity() {
     super.onActivityResult(requestCode, resultCode, data)
   }
 
+
+  /**
+   * Transparent, local-only permission diagnostics for debug builds.
+   * Android still controls every grant; this screen never requests or bypasses permissions.
+   */
+  private fun declaredPermissionStates(): List<Pair<String, String>> {
+    val packageInfo = if (Build.VERSION.SDK_INT >= 33) {
+      packageManager.getPackageInfo(packageName, PackageManager.PackageInfoFlags.of(PackageManager.GET_PERMISSIONS.toLong()))
+    } else {
+      @Suppress("DEPRECATION")
+      packageManager.getPackageInfo(packageName, PackageManager.GET_PERMISSIONS)
+    }
+    val requested = packageInfo.requestedPermissions ?: emptyArray()
+    return requested.map { permission ->
+      val status = if (checkSelfPermission(permission) == PackageManager.PERMISSION_GRANTED) {
+        "مجاز"
+      } else {
+        "ردشده یا نیازمند تأیید"
+      }
+      permission to status
+    }
+  }
+
+  private fun permissionSnapshot(): String =
+    declaredPermissionStates().joinToString("\n") { "\${it.first}=\${it.second}" }
+
+  private fun recordPermissionChanges() {
+    val prefs = getSharedPreferences("security_lab", MODE_PRIVATE)
+    val current = permissionSnapshot()
+    val previous = prefs.getString("permission_snapshot", null)
+    if (previous != null && previous != current) {
+      val oldMap = previous.lines().associate {
+        val parts = it.split("=", limit = 2); parts[0] to parts.getOrElse(1) { "نامشخص" }
+      }
+      val changes = current.lines().mapNotNull {
+        val parts = it.split("=", limit = 2)
+        val name = parts[0]
+        val now = parts.getOrElse(1) { "نامشخص" }
+        val before = oldMap[name]
+        if (before != null && before != now) "\$name: \$before ← \$now" else null
+      }
+      if (changes.isNotEmpty()) {
+        val stamp = SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US).format(Date())
+        val oldLog = prefs.getString("permission_audit", "").orEmpty()
+        prefs.edit().putString("permission_audit", (oldLog + "\n" + "[$stamp]\n" + changes.joinToString("\n")).trim()).apply()
+      }
+    }
+    prefs.edit().putString("permission_snapshot", current).apply()
+  }
+
+  private fun securityLabScreen() {
+    if (!BuildConfig.DEBUG) return
+    recordPermissionChanges()
+    screen("آزمایشگاه امنیت")
+    panel(
+      "حالت شفاف و فقط آزمایشی",
+      "این صفحه فقط مجوزهای اعلام‌شده در Manifest همین برنامه را می‌خواند. هیچ داده شخصی جمع‌آوری یا ارسال نمی‌شود و هیچ مجوزی خودکار فعال نمی‌شود."
+    )
+    declaredPermissionStates().forEach { (permission, status) ->
+      panel(permission, status)
+    }
+    val audit = getSharedPreferences("security_lab", MODE_PRIVATE).getString("permission_audit", "").orEmpty()
+    panel("تغییرات مشاهده‌شده", if (audit.isBlank()) "هنوز تغییری نسبت به اولین بررسی ثبت نشده است." else audit)
+    text("توجه: تغییرات از زمان اجرای دوباره برنامه یا بازگشت آن به صفحه قابل تشخیص‌اند؛ اندروید تضمین نمی‌کند برنامه از تغییر مجوزها در لحظه و هنگام بسته‌بودن مطلع شود.", 13f)
+    button("باز کردن تنظیمات مجوزهای همین برنامه") {
+      startActivity(android.content.Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:\$packageName")))
+    }
+    button("پاک‌کردن گزارش محلی") {
+      getSharedPreferences("security_lab", MODE_PRIVATE).edit().remove("permission_audit").apply()
+      toast("گزارش محلی پاک شد")
+      securityLabScreen()
+    }
+    button("بازگشت") { linkedScreen() }
+  }
+
   private fun linkedScreen() {
     screen("دستگاه متصل است")
     panel(
@@ -175,5 +262,8 @@ class MainActivity : Activity() {
       "اتصال به‌تنهایی به معنی اجازه جمع‌آوری همه اطلاعات نیست. هر قابلیت باید جداگانه، با توضیح روشن و از مسیر مجوزهای رسمی Android فعال شود."
     )
     text("برای لغو مالکیت یا انتقال این دستگاه، از بخش مدیریت دستگاه‌ها در وب‌پنل خریدار اقدام کنید.", 13f)
+    if (BuildConfig.DEBUG) {
+      button("آزمایشگاه امنیت و مجوزها (فقط Debug)") { securityLabScreen() }
+    }
   }
 }
