@@ -37,6 +37,7 @@ test('unique username and recovery words', async () => {
     assert.notDeepEqual(done.json.data.recoveryWords, words);
     const firstFingerprint = createHash('sha256').update(words.join(' ')).digest('hex');
     assert.equal(await db.recoveryCodeFingerprint.count({ where: { fingerprint: firstFingerprint } }), 1);
+    await assert.rejects(() => db.recoveryCodeFingerprint.create({ data: { fingerprint: firstFingerprint } }));
     assert.equal((await call('me', undefined, made.cookie)).status, 401); // old sessions ended
     assert.equal((await recover(words.join(' '))).status, 401); // single use
     assert.equal((await call('login', { username, password })).status, 401);
