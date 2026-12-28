@@ -1,4 +1,4 @@
-# DeviceScope — فاز ۲ (دیتابیس)
+# Safe Fam — فاز ۲ (دیتابیس)
 
 ## پیش‌نیازها
 
@@ -106,7 +106,7 @@ Migration اولیه همراه پروژه است.
 ## نام کاربری و کلمات بازیابی (جایگزین ایمیل)
 
 - نام کاربری: ۴ تا ۳۰ نویسه انگلیسی، عدد، `_` یا `.`، با شروع حرف. یکتا است و API برای تغییر آن وجود ندارد.
-- `GET auth/username-available?username=`، `POST auth/register` (۱۲ کلمه را فقط یک بار برمی‌گرداند).
+- `GET auth/username-available?username=`، `POST auth/register` (۲۴ واژه (۲۶۴ بیت آنتروپی) را فقط یک بار برمی‌گرداند).
 - `POST auth/recover` با `{username, words, newPassword}` و `POST auth/recovery-words` با `{password}`.
 - مدت دمو اکنون ۲ دقیقه است.
 - حساب‌های قدیمی ساخته‌شده با ایمیل دیگر قابل ورود نیستند.
