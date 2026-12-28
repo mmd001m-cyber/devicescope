@@ -23,11 +23,11 @@ test('unique username and recovery words', async () => {
     const made = await call('register', { username, password });
     const words: string[] = made.json.data.recoveryWords;
     assert.equal(words.length, 24);
-    assert.equal(stored.recoveryFingerprint, createHash('sha256').update(words.join(' ')).digest('hex'));
     assert.equal(await free(), false);
     assert.equal((await call('register', { username: username.toUpperCase(), password })).status, 409);
     const stored = await db.user.findUniqueOrThrow({ where: { username } });
     assert.ok(!stored.recoveryHash.includes(words[0] + ' '));
+    assert.equal(stored.recoveryFingerprint, createHash('sha256').update(words.join(' ')).digest('hex'));
 
     const recover = (w: string) => call('recover', { username, words: w, newPassword: 'second-long-password' });
     assert.equal((await recover('abandon '.repeat(12))).status, 401);
