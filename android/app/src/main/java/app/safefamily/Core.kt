@@ -23,7 +23,7 @@ fun api(c: Context, method: String, path: String, body: JSONObject? = null, cook
   val localDebugHost = endpoint.host == "localhost" || endpoint.host == "127.0.0.1" || endpoint.host == "10.0.2.2" ||
     endpoint.host.startsWith("10.") || endpoint.host.startsWith("192.168.") ||
     Regex("^172\\.(1[6-9]|2[0-9]|3[0-1])\\.").containsMatchIn(endpoint.host)
-  require(endpoint.protocol == "https" || (BuildConfig.DEBUG && endpoint.protocol == "http" && localDebugHost)) {
+  require(endpoint.protocol == "https" || ((c.applicationInfo.flags and android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE) != 0 && endpoint.protocol == "http" && localDebugHost)) {
     "HTTPS is required for all non-local connections"
   }
   val h = endpoint.openConnection() as HttpURLConnection
