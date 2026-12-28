@@ -3,5 +3,13 @@
   "name": "safefam-staging",
   "main": "src/index.ts",
   "compatibility_date": "2026-12-28",
-  "workers_dev": true
+  "workers_dev": true,
+  "durable_objects": {
+    "bindings": [
+      { "name": "STATE", "class_name": "SafeFamState" }
+    ]
+  },
+  "migrations": [
+    { "tag": "v1", "new_sqlite_classes": ["SafeFamState"] }
+  ]
 }
