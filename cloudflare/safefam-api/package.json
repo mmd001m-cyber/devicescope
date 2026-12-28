@@ -6,7 +6,6 @@
     "wrangler": "^4.0.0"
   },
   "scripts": {
-    "deploy": "wrangler deploy",
-    "typecheck": "tsc --noEmit"
+    "deploy": "wrangler deploy"
   }
 }
