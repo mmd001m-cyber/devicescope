@@ -21,35 +21,40 @@ test('unique username and recovery words', async () => {
     const free = async () => (await call(`username-available?username=${username.toUpperCase()}`)).json.data.available;
     assert.equal(await free(), true);
     const made = await call('register', { username, password });
-    const words: string[] = made.json.data.recoveryWords;
-    assert.equal(words.length, 24);
+    const codes: string[] = made.json.data.recoveryCodes;
+    assert.equal(codes.length, 2);
+    assert.equal(codes[0].length, 64);
+    assert.equal(codes[1].length, 64);
+    assert.notEqual(codes[0], codes[1]);
     assert.equal(await free(), false);
     assert.equal((await call('register', { username: username.toUpperCase(), password })).status, 409);
     const stored = await db.user.findUniqueOrThrow({ where: { username } });
-    assert.ok(!stored.recoveryHash.includes(words[0] + ' '));
-    assert.equal(stored.recoveryFingerprint, createHash('sha256').update(words.join(' ')).digest('hex'));
+    assert.ok(!stored.recoveryHash.includes(codes[0] + '.'));
+    assert.equal(stored.recoveryFingerprint, createHash('sha256').update(codes.join('.')).digest('hex'));
     assert.equal(await db.recoveryCodeFingerprint.count({ where: { fingerprint: stored.recoveryFingerprint! } }), 1);
 
-    const recover = (w: string) => call('recover', { username, words: w, newPassword: 'second-long-password' });
-    assert.equal((await recover('abandon '.repeat(12))).status, 401);
-    const done = await recover(`  ${words.join('  ').toUpperCase()} `);
+    const recover = (c1: string, c2: string) => call('recover', { username, code1: c1, code2: c2, newPassword: 'second-long-password' });
+    assert.equal((await recover('0'.repeat(64), '1'.repeat(64))).status, 401);
+    const done = await recover(codes[0], codes[1]);
     assert.equal(done.status, 200);
-    assert.notDeepEqual(done.json.data.recoveryWords, words);
-    const firstFingerprint = createHash('sha256').update(words.join(' ')).digest('hex');
+    const newCodes: string[] = done.json.data.recoveryCodes;
+    assert.equal(newCodes.length, 2);
+    assert.notDeepEqual(newCodes, codes);
+    const firstFingerprint = createHash('sha256').update(codes.join('.')).digest('hex');
     assert.equal(await db.recoveryCodeFingerprint.count({ where: { fingerprint: firstFingerprint } }), 1);
     await assert.rejects(() => db.recoveryCodeFingerprint.create({ data: { fingerprint: firstFingerprint } }));
     assert.equal((await call('me', undefined, made.cookie)).status, 401); // old sessions ended
-    assert.equal((await recover(words.join(' '))).status, 401); // single use
+    assert.equal((await recover(codes[0], codes[1])).status, 401); // single use
     assert.equal((await call('login', { username, password })).status, 401);
     assert.equal((await call('login', { username, password: 'second-long-password' })).status, 200);
 
     assert.equal((await call('recovery-words', { password: 'wrong' }, done.cookie)).status, 403);
-    const rotated = (await call('recovery-words', { password: 'second-long-password' }, done.cookie)).json.data.recoveryWords;
-    assert.equal(rotated.length, 24);
-    const rotatedFingerprint = createHash('sha256').update(rotated.join(' ')).digest('hex');
+    const rotated: string[] = (await call('recovery-words', { password: 'second-long-password' }, done.cookie)).json.data.recoveryCodes;
+    assert.equal(rotated.length, 2);
+    const rotatedFingerprint = createHash('sha256').update(rotated.join('.')).digest('hex');
     assert.equal((await db.user.findUniqueOrThrow({ where: { username } })).recoveryFingerprint, rotatedFingerprint);
     assert.equal(await db.recoveryCodeFingerprint.count({ where: { fingerprint: firstFingerprint } }), 1);
-    assert.equal(await db.recoveryCodeFingerprint.count(), 3);
+    assert.equal(await db.recoveryCodeFingerprint.count({ where: { fingerprint: { in: [firstFingerprint, createHash('sha256').update(newCodes.join('.')).digest('hex'), rotatedFingerprint] } } }), 3);
     await db.user.delete({ where: { username } });
     assert.equal(await db.recoveryCodeFingerprint.count({ where: { fingerprint: firstFingerprint } }), 1); // history survives account deletion
   } finally {
