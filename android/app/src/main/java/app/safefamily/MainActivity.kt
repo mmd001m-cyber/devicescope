@@ -108,7 +108,7 @@ class MainActivity : Activity() {
     screen("Safe Fam")
     val device = Vault.read(this, "device")
     text("گوشی: ${Build.MANUFACTURER} ${Build.MODEL}، Android ${Build.VERSION.RELEASE}\nوضعیت: ${if (device == null) "متصل نیست" else "متصل به حساب ${prefs().getString("owner", "")}"}")
-    button("فهرست قابلیت‌های DeviceScope") {
+    button("فهرست قابلیت‌های Safe Fam") {
       val labels = FeatureCatalog.all.map { it.title }.toTypedArray()
       AlertDialog.Builder(this).setTitle("قابلیت‌ها و سطح دسترسی")
         .setItems(labels) { _, which ->
