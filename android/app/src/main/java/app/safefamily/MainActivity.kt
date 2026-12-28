@@ -53,7 +53,9 @@ class MainActivity : Activity() {
 
   private fun loginScreen() {
     screen("ورود / ساخت حساب")
-    val server = input("آدرس سرور، مثل http://192.168.1.10:4000", prefs().getString("server", "")!!)
+    val defaultServer = "https://safefam-staging.14aug1995.workers.dev"
+    val savedServer = prefs().getString("server", null)?.takeIf { it.isNotBlank() } ?: defaultServer
+    val server = input("آدرس سرور Safe Fam", savedServer)
     val user = input("نام کاربری انگلیسی")
     val pass = input("رمز عبور (حداقل ۱۲ نویسه)", secret = true)
     text("دقت کنید: نام کاربری بعداً قابل تغییر نیست.")
