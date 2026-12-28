@@ -3,7 +3,6 @@ import { Prisma, PrismaClient } from '@prisma/client';
 import type { Request, Response } from 'express';
 import { createHash, randomBytes, scrypt, timingSafeEqual } from 'node:crypto';
 import { credentials, login as loginInput, passwordChange, passwordOnly, recovery, usernameQuery } from './schemas';
-import { recoveryWords } from './words';
 import { audit } from './audit';
 import { parse } from './common';
 import { RateLimiter } from './limit';
@@ -131,13 +130,14 @@ export class AuthController {
   async recover(@Body() body: unknown, @Req() req: Request, @Res({ passthrough: true }) res: Response) {
     csrf(req);
     this.limiter.hit(`ip:${req.ip}`, 20);
-    const { username, code1, code2, newPassword } = parse(recovery, body);
+    const { code1, code2, newPassword } = parse(recovery, body);
     const suppliedCodes = [code1, code2];
-    this.limiter.hit(`recover:${username}:${req.ip}`, 5);
-    this.limiter.hit(`recover:${username}`, 100);
-    const user = await this.db.user.findUnique({ where: { username } });
-    const wrong = new UnauthorizedException('Wrong username or recovery words');
-    if (!(await matches(recoverySecret(suppliedCodes), user?.recoveryHash)) || !user) throw wrong;
+    const suppliedFingerprint = recoveryFingerprint(suppliedCodes);
+    this.limiter.hit(`recover:${suppliedFingerprint}:${req.ip}`, 5);
+    this.limiter.hit(`recover:${req.ip}`, 100);
+    const user = await this.db.user.findUnique({ where: { recoveryFingerprint: suppliedFingerprint } });
+    const wrong = new UnauthorizedException('Invalid recovery codes');
+    if (!user || !(await matches(recoverySecret(suppliedCodes), user.recoveryHash))) throw wrong;
     let next: string[] = [];
     let completed = false;
     // Historical fingerprints are never deleted: even rotated codes can never be reissued.
@@ -162,7 +162,7 @@ export class AuthController {
     }
     if (!completed) throw new ConflictException('Could not allocate a never-before-used recovery code; try again');
     await this.start(user.id, res);
-    return { username, recoveryCodes: next };
+    return { recoveryCodes: next };
   }
 
   @Post('recovery-words') @HttpCode(200) @UseGuards(AuthGuard)
