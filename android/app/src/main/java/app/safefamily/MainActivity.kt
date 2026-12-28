@@ -6,6 +6,7 @@ import android.app.AlertDialog
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.hardware.biometrics.BiometricPrompt
+import android.hardware.biometrics.BiometricManager
 import android.os.Build
 import android.os.Bundle
 import android.os.CancellationSignal
@@ -24,7 +25,7 @@ class MainActivity : Activity() {
   override fun onCreate(state: Bundle?) {
     super.onCreate(state)
     readLink(intent)
-    if (prefs().getBoolean("bio", false)) { loginScreen(); fingerprintLogin() }
+    if (prefs().getBoolean("bio", false) && biometricAvailable()) { loginScreen(); fingerprintLogin() }
     else { session = Vault.read(this, "session"); if (session != null) home() else loginScreen() }
   }
   override fun onNewIntent(i: Intent) { super.onNewIntent(i); readLink(i); if (session != null) home() }
@@ -82,7 +83,7 @@ class MainActivity : Activity() {
         if (words == null) home() else {
           val list = (0 until words.length()).joinToString("\n") { "${it + 1}. ${words.getString(it)}" }
           AlertDialog.Builder(this).setTitle("کد بازیابی حساب — فقط همین یک‌بار")
-            .setMessage("این ۱۲ واژه، کلید بازیابی حساب شماست. آن‌ها را به همان ترتیب روی کاغذ بنویسید و در جای امن و آفلاین نگه دارید. اگر رمز را فراموش کنید و این واژه‌ها را نداشته باشید، امکان بازیابی حساب وجود ندارد. این کد را برای هیچ‌کس نفرستید.\n\n$list")
+            .setMessage("این ۲۴ واژه، کلید بازیابی حساب شماست. آن‌ها را به همان ترتیب روی کاغذ بنویسید و در جای امن و آفلاین نگه دارید. اگر رمز را فراموش کنید و این واژه‌ها را نداشته باشید، امکان بازیابی حساب وجود ندارد. این کد را برای هیچ‌کس نفرستید.\n\n$list")
             .setCancelable(false).setPositiveButton("ذخیره کردم") { _, _ -> home() }.show()
         }
       }
@@ -142,9 +143,11 @@ class MainActivity : Activity() {
         io({ api(this, "POST", "agent/sos-test", JSONObject().put("clientEventId", java.util.UUID.randomUUID().toString()), bearer = device) }) { toast("SOS آزمایشی ثبت شد") }
       }
     }
+    button("مرور مرحله‌ای مجوزها") { showPermissionReview(0) }
     if (prefs().getBoolean("bio", false)) button("خاموش کردن ورود با اثر انگشت") {
       Vault.save(this, "session", session!!); prefs().edit().putBoolean("bio", false).apply(); home()
     } else button("تنظیمات: ورود با اثر انگشت") {
+      if (!biometricAvailable()) { toast("این دستگاه احراز هویت بیومتریک پشتیبانی‌شده ندارد"); return@button }
       runCatching { Vault.encryptor(true) }
         .onSuccess { c -> fingerprint(c) { Vault.save(this, "session", session!!, it); prefs().edit().putBoolean("bio", true).apply(); home() } }
         .onFailure { toast("ابتدا در تنظیمات گوشی اثر انگشت ثبت کنید") }
@@ -155,6 +158,35 @@ class MainActivity : Activity() {
         session = null; prefs().edit().remove("session").putBoolean("bio", false).apply(); loginScreen()
       }
     }
+  }
+
+
+  private fun biometricAvailable(): Boolean =
+    Build.VERSION.SDK_INT >= 29 && BiometricManager.from(this).canAuthenticate() == BiometricManager.BIOMETRIC_SUCCESS
+
+  // Consent is collected one feature at a time. Android's actual runtime/special permission
+  // dialog is requested only when the owner starts that feature, never as a blanket grant.
+  private fun showPermissionReview(index: Int) {
+    if (index >= FeatureCatalog.all.size) {
+      prefs().edit().putBoolean("permissions_reviewed", true).apply()
+      toast("مرور مجوزها به پایان رسید؛ انتخاب‌ها در تنظیمات قابل بازبینی‌اند")
+      home()
+      return
+    }
+    val f = FeatureCatalog.all[index]
+    AlertDialog.Builder(this)
+      .setTitle("${index + 1} از ${FeatureCatalog.all.size}: ${f.title}")
+      .setMessage("برای چه کاری است؟ ${f.safeScope}\n\nمجوز/درگاه مورد نیاز: ${f.platformGate}\n\nتصمیم با صاحب دستگاه: ${f.ownerAction}\n\nانتخاب شما فقط اعلام تمایل است؛ مجوز واقعی Android هنگام استفاده از همین قابلیت و با پنجره رسمی سیستم درخواست می‌شود.")
+      .setPositiveButton("در صورت نیاز فعالش می‌کنم") { _, _ ->
+        prefs().edit().putBoolean("consent_${f.key}", true).apply()
+        showPermissionReview(index + 1)
+      }
+      .setNegativeButton("فعلاً نمی‌خواهم") { _, _ ->
+        prefs().edit().putBoolean("consent_${f.key}", false).apply()
+        showPermissionReview(index + 1)
+      }
+      .setNeutralButton("بعداً") { _, _ -> home() }
+      .setCancelable(false).show()
   }
 
   private fun startDemo() {
