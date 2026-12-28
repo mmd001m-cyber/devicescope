@@ -104,11 +104,16 @@ export class AuthController {
     for (let attempt = 0; attempt < 5 && !user; attempt++) {
       words = recoveryWords();
       try {
-        user = await this.db.user.create({ data: { username, passwordHash, recoveryHash: await hash(words.join(' ')), recoveryFingerprint: recoveryFingerprint(words) }, select: { id: true, username: true } });
+        const fingerprint = recoveryFingerprint(words);
+        user = await this.db.$transaction(async (tx) => {
+          const created = await tx.user.create({ data: { username, passwordHash, recoveryHash: await hash(words.join(' ')), recoveryFingerprint: fingerprint }, select: { id: true, username: true } });
+          await tx.recoveryCodeFingerprint.create({ data: { fingerprint } });
+          return created;
+        });
       } catch (e) {
         if (e instanceof Prisma.PrismaClientKnownRequestError && e.code === 'P2002') {
           const target = String(e.meta?.target ?? '');
-          if (target.includes('recovery_fingerprint')) continue;
+          if (target.includes('fingerprint')) continue;
           throw new ConflictException('Username is taken');
         }
         throw e;
@@ -130,22 +135,29 @@ export class AuthController {
     const user = await this.db.user.findUnique({ where: { username } });
     const wrong = new UnauthorizedException('Wrong username or recovery words');
     if (!(await matches(words, user?.recoveryHash)) || !user) throw wrong;
-    let next = recoveryWords();
-    // Preflight reduces collision retries; the unique database index remains authoritative under races.
-    for (let attempt = 0; attempt < 5; attempt++) {
-      const fingerprint = recoveryFingerprint(next);
-      if (!(await this.db.user.findUnique({ where: { recoveryFingerprint: fingerprint }, select: { id: true } }))) break;
+    let next: string[] = [];
+    let completed = false;
+    // Historical fingerprints are never deleted: even rotated codes can never be reissued.
+    for (let attempt = 0; attempt < 5 && !completed; attempt++) {
       next = recoveryWords();
+      const fingerprint = recoveryFingerprint(next);
+      const data = { passwordHash: await hash(newPassword), recoveryHash: await hash(next.join(' ')), recoveryFingerprint: fingerprint };
+      try {
+        await this.db.$transaction(async (tx) => {
+          const { count } = await tx.user.updateMany({ where: { id: user.id, recoveryHash: user.recoveryHash }, data });
+          if (!count) throw wrong;
+          await tx.recoveryCodeFingerprint.create({ data: { fingerprint } });
+          await tx.session.updateMany({ where: { userId: user.id, revokedAt: null }, data: { revokedAt: new Date() } });
+          await tx.pairingCode.deleteMany({ where: { userId: user.id } });
+          await audit(tx, { userId: user.id, ip: req.ip }, 'auth.recover');
+        });
+        completed = true;
+      } catch (e) {
+        if (e instanceof Prisma.PrismaClientKnownRequestError && e.code === 'P2002' && String(e.meta?.target ?? '').includes('fingerprint')) continue;
+        throw e;
+      }
     }
-    const data = { passwordHash: await hash(newPassword), recoveryHash: await hash(next.join(' ')), recoveryFingerprint: recoveryFingerprint(next) };
-    await this.db.$transaction(async (tx) => {
-      // Matching the old hash makes the words single use, even for concurrent requests.
-      const { count } = await tx.user.updateMany({ where: { id: user.id, recoveryHash: user.recoveryHash }, data });
-      if (!count) throw wrong;
-      await tx.session.updateMany({ where: { userId: user.id, revokedAt: null }, data: { revokedAt: new Date() } });
-      await tx.pairingCode.deleteMany({ where: { userId: user.id } });
-      await audit(tx, { userId: user.id, ip: req.ip }, 'auth.recover');
-    });
+    if (!completed) throw new ConflictException('Could not allocate a never-before-used recovery code; try again');
     await this.start(user.id, res);
     return { username, recoveryWords: next };
   }
@@ -160,16 +172,20 @@ export class AuthController {
     let updated = false;
     for (let attempt = 0; attempt < 5 && !updated; attempt++) {
       words = recoveryWords();
+      const fingerprint = recoveryFingerprint(words);
       try {
-        await this.db.user.update({ where: { id: req.userId }, data: { recoveryHash: await hash(words.join(' ')), recoveryFingerprint: recoveryFingerprint(words) } });
+        await this.db.$transaction(async (tx) => {
+          await tx.recoveryCodeFingerprint.create({ data: { fingerprint } });
+          await tx.user.update({ where: { id: req.userId }, data: { recoveryHash: await hash(words.join(' ')), recoveryFingerprint: fingerprint } });
+          await audit(tx, req, 'auth.recovery-words');
+        });
         updated = true;
       } catch (e) {
-        if (e instanceof Prisma.PrismaClientKnownRequestError && e.code === 'P2002' && String(e.meta?.target ?? '').includes('recovery_fingerprint')) continue;
+        if (e instanceof Prisma.PrismaClientKnownRequestError && e.code === 'P2002' && String(e.meta?.target ?? '').includes('fingerprint')) continue;
         throw e;
       }
     }
-    if (!updated) throw new ConflictException('Could not allocate a unique recovery code; try again');
-    await audit(this.db, req, 'auth.recovery-words');
+    if (!updated) throw new ConflictException('Could not allocate a never-before-used recovery code; try again');
     return { recoveryWords: words };
   }
 
