@@ -5,11 +5,8 @@ import android.app.Activity
 import android.app.AlertDialog
 import android.content.Intent
 import android.content.pm.PackageManager
-import android.hardware.biometrics.BiometricPrompt
-import android.hardware.biometrics.BiometricManager
 import android.os.Build
 import android.os.Bundle
-import android.os.CancellationSignal
 import android.text.InputType
 import android.view.View
 import android.widget.*
@@ -25,10 +22,8 @@ class MainActivity : Activity() {
   override fun onCreate(state: Bundle?) {
     super.onCreate(state)
     readLink(intent)
-    if (prefs().getBoolean("bio", false)) {
-      if (biometricAvailable()) { loginScreen(); fingerprintLogin() }
-      else { prefs().edit().putBoolean("bio", false).apply(); session = null; loginScreen() }
-    } else { session = Vault.read(this, "session"); if (session != null) home() else loginScreen() }
+    session = Vault.read(this, "session")
+    if (session != null) home() else activationScreen()
   }
   override fun onNewIntent(i: Intent) { super.onNewIntent(i); readLink(i); if (session != null) home() }
   private fun readLink(i: Intent) { i.data?.getQueryParameter("code")?.let { code = it } }
@@ -79,14 +74,13 @@ class MainActivity : Activity() {
       if (path == "auth/login") body.put("remember", true)
       io({ api(this, "POST", path, body) }) { r ->
         session = r.cookie
-        prefs().edit().putBoolean("bio", false).apply()
         Vault.save(this, "session", session!!)
-        val words = r.data.optJSONArray("recoveryWords")
-        if (words == null) home() else {
-          val list = (0 until words.length()).joinToString("\n") { "${it + 1}. ${words.getString(it)}" }
-          AlertDialog.Builder(this).setTitle("کد بازیابی حساب — فقط همین یک‌بار")
-            .setMessage("این ۲۴ واژه، کلید بازیابی حساب شماست. آن‌ها را به همان ترتیب روی کاغذ بنویسید و در جای امن و آفلاین نگه دارید. اگر رمز را فراموش کنید و این واژه‌ها را نداشته باشید، امکان بازیابی حساب وجود ندارد. این کد را برای هیچ‌کس نفرستید.\n\n$list")
-            .setCancelable(false).setPositiveButton("ذخیره کردم") { _, _ -> home() }.show()
+        val codes = r.data.optJSONArray("recoveryCodes")
+        if (codes == null) home() else {
+          val list = "کد اول (۱): ${codes.getString(0)}\n\nکد دوم (۲): ${codes.getString(1)}"
+          AlertDialog.Builder(this).setTitle("دو کد بازیابی — فقط همین یک‌بار")
+            .setMessage("هر کد دقیقاً ۲۵۶ بیت است. هر دو کد را به همین ترتیب در جای امن نگهداری کنید؛ ترتیب آن‌ها مهم است. امکان اسکرین‌شات وجود دارد. هیچ‌کدام را برای دیگران ارسال نکنید.\n\n$list")
+            .setCancelable(false).setPositiveButton("هر دو کد را ذخیره کردم") { _, _ -> home() }.show()
         }
       }
     }
@@ -100,42 +94,34 @@ class MainActivity : Activity() {
     screen("بازیابی حساب Safe Fam")
     val server = input("آدرس سرور", prefs().getString("server", "")!!)
     val user = input("نام کاربری")
-    val words = input("۲۴ واژه کد بازیابی را با فاصله وارد کنید")
+    val code1 = input("کد بازیابی اول (۶۴ رقم هگزادسیمال)")
+    val code2 = input("کد بازیابی دوم (۶۴ رقم هگزادسیمال)")
     val password = input("رمز عبور جدید (حداقل ۸ نویسه)", secret = true)
     val confirm = input("تکرار رمز عبور جدید", secret = true)
     button("بازیابی حساب") {
       val name = user.text.toString().trim()
-      val phrase = words.text.toString().trim().lowercase().split(Regex("\\s+")).joinToString(" ")
       if (!Regex("^[a-zA-Z][a-zA-Z0-9_.]{3,29}$").matches(name)) { toast("نام کاربری معتبر نیست"); return@button }
-      if (phrase.split(" ").size != 24) { toast("کد بازیابی باید دقیقاً ۲۴ واژه داشته باشد"); return@button }
+      val first = code1.text.toString().trim().lowercase()
+      val second = code2.text.toString().trim().lowercase()
+      if (!Regex("^[a-f0-9]{64}$").matches(first) || !Regex("^[a-f0-9]{64}$").matches(second)) {
+        toast("هر دو کد باید دقیقاً ۶۴ رقم هگزادسیمال باشند"); return@button
+      }
       if (password.text.length < 8 || password.text.toString() != confirm.text.toString()) { toast("رمز جدید باید حداقل ۸ نویسه باشد و با تکرار آن یکسان باشد"); return@button }
       prefs().edit().putString("server", server.text.toString().trim()).apply()
-      val body = JSONObject().put("username", name).put("words", phrase).put("newPassword", password.text.toString())
+      val body = JSONObject().put("username", name).put("code1", first).put("code2", second).put("newPassword", password.text.toString())
       io({ api(this, "POST", "auth/recover", body) }) { r ->
         session = r.cookie
         Vault.save(this, "session", session!!)
-        val next = r.data.optJSONArray("recoveryWords")
+        val next = r.data.optJSONArray("recoveryCodes")
         if (next == null) home() else {
-          val list = (0 until next.length()).joinToString("\n") { "${it + 1}. ${next.getString(it)}" }
-          AlertDialog.Builder(this).setTitle("کد بازیابی جدید — کد قبلی باطل شد")
-            .setMessage("کد جدید را به ترتیب یادداشت و در جای امن و آفلاین نگهداری کنید. این کد فقط همین بار نمایش داده می‌شود.\n\n$list")
+          val list = "کد اول (۱): ${next.getString(0)}\n\nکد دوم (۲): ${next.getString(1)}"
+          AlertDialog.Builder(this).setTitle("کدهای بازیابی جدید — کدهای قبلی باطل شدند")
+            .setMessage("هر دو کد جدید را به ترتیب نگهداری کنید. امکان اسکرین‌شات وجود دارد.\n\n$list")
             .setCancelable(false).setPositiveButton("ذخیره کردم") { _, _ -> home() }.show()
         }
       }
     }
     button("بازگشت به ورود") { loginScreen() }
-  }
-
-  private fun fingerprint(cipher: Cipher, done: (Cipher) -> Unit) {
-    BiometricPrompt.Builder(this).setTitle("Safe Fam").setNegativeButton("انصراف", mainExecutor) { _, _ -> }.build()
-      .authenticate(BiometricPrompt.CryptoObject(cipher), CancellationSignal(), mainExecutor, object : BiometricPrompt.AuthenticationCallback() {
-        override fun onAuthenticationSucceeded(r: BiometricPrompt.AuthenticationResult) = done(r.cryptoObject!!.cipher!!)
-      })
-  }
-  private fun fingerprintLogin() {
-    runCatching { Vault.decryptor(this, "session", true) }
-      .onSuccess { c -> fingerprint(c) { session = Vault.open(this, "session", it); home() } }
-      .onFailure { toast("اثر انگشت‌ها تغییر کرده است؛ با رمز وارد شوید") }
   }
 
   private fun home() {
@@ -181,13 +167,6 @@ class MainActivity : Activity() {
       }
     }
     button("مرور مرحله‌ای مجوزها") { showPermissionReview(0) }
-    if (prefs().getBoolean("bio", false)) button("خاموش کردن ورود با اثر انگشت") {
-      Vault.save(this, "session", session!!); prefs().edit().putBoolean("bio", false).apply(); home()
-    } else if (biometricAvailable()) button("تنظیمات: ورود با اثر انگشت") {
-      runCatching { Vault.encryptor(true) }
-        .onSuccess { c -> fingerprint(c) { Vault.save(this, "session", session!!, it); prefs().edit().putBoolean("bio", true).apply(); home() } }
-        .onFailure { toast("ابتدا در تنظیمات گوشی اثر انگشت ثبت کنید") }
-    } else text("ورود با اثر انگشت در این دستگاه پشتیبانی نمی‌شود؛ ورود با رمز عبور در دسترس است.")
     button("خروج") {
       val old = session
       io({ api(this, "POST", "auth/logout", cookie = old) }) {
