@@ -86,13 +86,14 @@ const instant = z.string().datetime({ offset: true });
 export const usageQuery = z.object({ ...page, from: z.string().date().optional(), to: z.string().date().optional() }).strict();
 export const timeQuery = z.object({ ...page, from: instant.optional(), to: instant.optional() }).strict();
 
-const metadataValue = z.union([z.string().max(512), z.number().finite(), z.boolean(), z.null()]);
+const metadataKey = z.enum(['durationMs', 'mimeType', 'byteSize', 'width', 'height', 'orientation', 'appCount', 'osVersion', 'sdkInt', 'manufacturer', 'model', 'permission', 'enabled', 'status', 'source', 'accuracyM', 'eventType', 'notificationCount', 'selectedCount', 'fileCount', 'redacted', 'count']);
+const metadataValue = z.union([z.string().regex(/^[a-zA-Z0-9_.:/+-]{1,128}$/), z.number().finite(), z.boolean(), z.null()]);
 export const featureRecordBatch = z.object({
   records: z.array(z.object({
     clientEventId: id,
     feature: featureKey,
     occurredAt: time,
     offline,
-    metadata: z.record(z.string().regex(/^[a-zA-Z][a-zA-Z0-9_]{0,39}$/), metadataValue).refine((v) => Object.keys(v).length <= 32 && JSON.stringify(v).length <= 4096),
+    metadata: z.record(metadataKey, metadataValue).refine((v) => Object.keys(v).length <= 16 && JSON.stringify(v).length <= 2048),
   }).strict()).max(100),
 }).strict().refine((v) => new Set(v.records.map((r) => r.clientEventId)).size === v.records.length);
