@@ -35,6 +35,7 @@ test('unique username and recovery words', async () => {
 
     const recover = (c1: string, c2: string) => call('recover', { code1: c1, code2: c2, newPassword: 'second-long-password' });
     assert.equal((await recover('0'.repeat(64), '1'.repeat(64))).status, 401);
+    assert.equal((await recover(codes[1], codes[0])).status, 401); // order is significant
     const done = await recover(codes[0], codes[1]);
     assert.equal(done.status, 200);
     const newCodes: string[] = done.json.data.recoveryCodes;
