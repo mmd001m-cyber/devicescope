@@ -50,6 +50,8 @@ test('unique username and recovery words', async () => {
     assert.equal((await db.user.findUniqueOrThrow({ where: { username } })).recoveryFingerprint, rotatedFingerprint);
     assert.equal(await db.recoveryCodeFingerprint.count({ where: { fingerprint: firstFingerprint } }), 1);
     assert.equal(await db.recoveryCodeFingerprint.count(), 3);
+    await db.user.delete({ where: { username } });
+    assert.equal(await db.recoveryCodeFingerprint.count({ where: { fingerprint: firstFingerprint } }), 1); // history survives account deletion
   } finally {
     await db.user.deleteMany({ where: { username } });
     await app.close();
