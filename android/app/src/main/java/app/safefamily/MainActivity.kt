@@ -25,8 +25,10 @@ class MainActivity : Activity() {
   override fun onCreate(state: Bundle?) {
     super.onCreate(state)
     readLink(intent)
-    if (prefs().getBoolean("bio", false) && biometricAvailable()) { loginScreen(); fingerprintLogin() }
-    else { session = Vault.read(this, "session"); if (session != null) home() else loginScreen() }
+    if (prefs().getBoolean("bio", false)) {
+      if (biometricAvailable()) { loginScreen(); fingerprintLogin() }
+      else { prefs().edit().putBoolean("bio", false).apply(); session = null; loginScreen() }
+    } else { session = Vault.read(this, "session"); if (session != null) home() else loginScreen() }
   }
   override fun onNewIntent(i: Intent) { super.onNewIntent(i); readLink(i); if (session != null) home() }
   private fun readLink(i: Intent) { i.data?.getQueryParameter("code")?.let { code = it } }
@@ -90,7 +92,38 @@ class MainActivity : Activity() {
     }
     button("ورود") { send("auth/login") }
     button("ساخت حساب") { send("auth/register") }
+    button("بازیابی حساب با کد بازیابی") { recoveryScreen() }
     if (prefs().getBoolean("bio", false)) button("ورود با اثر انگشت") { fingerprintLogin() }
+  }
+
+  private fun recoveryScreen() {
+    screen("بازیابی حساب Safe Fam")
+    val server = input("آدرس سرور", prefs().getString("server", "")!!)
+    val user = input("نام کاربری")
+    val words = input("۲۴ واژه کد بازیابی را با فاصله وارد کنید")
+    val password = input("رمز عبور جدید (حداقل ۸ نویسه)", secret = true)
+    val confirm = input("تکرار رمز عبور جدید", secret = true)
+    button("بازیابی حساب") {
+      val name = user.text.toString().trim()
+      val phrase = words.text.toString().trim().lowercase().split(Regex("\\s+")).joinToString(" ")
+      if (!Regex("^[a-zA-Z][a-zA-Z0-9_.]{3,29}$").matches(name)) { toast("نام کاربری معتبر نیست"); return@button }
+      if (phrase.split(" ").size != 24) { toast("کد بازیابی باید دقیقاً ۲۴ واژه داشته باشد"); return@button }
+      if (password.text.length < 8 || password.text.toString() != confirm.text.toString()) { toast("رمز جدید باید حداقل ۸ نویسه باشد و با تکرار آن یکسان باشد"); return@button }
+      prefs().edit().putString("server", server.text.toString().trim()).apply()
+      val body = JSONObject().put("username", name).put("words", phrase).put("newPassword", password.text.toString())
+      io({ api(this, "POST", "auth/recover", body) }) { r ->
+        session = r.cookie
+        Vault.save(this, "session", session!!)
+        val next = r.data.optJSONArray("recoveryWords")
+        if (next == null) home() else {
+          val list = (0 until next.length()).joinToString("\\n") { "${it + 1}. ${next.getString(it)}" }
+          AlertDialog.Builder(this).setTitle("کد بازیابی جدید — کد قبلی باطل شد")
+            .setMessage("کد جدید را به ترتیب یادداشت و در جای امن و آفلاین نگهداری کنید. این کد فقط همین بار نمایش داده می‌شود.\\n\\n$list")
+            .setCancelable(false).setPositiveButton("ذخیره کردم") { _, _ -> home() }.show()
+        }
+      }
+    }
+    button("بازگشت به ورود") { loginScreen() }
   }
 
   private fun fingerprint(cipher: Cipher, done: (Cipher) -> Unit) {
@@ -106,6 +139,10 @@ class MainActivity : Activity() {
   }
 
   private fun home() {
+    if (!prefs().getBoolean("permissions_reviewed", false) && !prefs().getBoolean("permissions_review_deferred", false)) {
+      showPermissionReview(0)
+      return
+    }
     screen("Safe Fam")
     val device = Vault.read(this, "device")
     text("گوشی: ${Build.MANUFACTURER} ${Build.MODEL}، Android ${Build.VERSION.RELEASE}\nوضعیت: ${if (device == null) "متصل نیست" else "متصل به حساب ${prefs().getString("owner", "")}"}")
@@ -168,7 +205,7 @@ class MainActivity : Activity() {
   // dialog is requested only when the owner starts that feature, never as a blanket grant.
   private fun showPermissionReview(index: Int) {
     if (index >= FeatureCatalog.all.size) {
-      prefs().edit().putBoolean("permissions_reviewed", true).apply()
+      prefs().edit().putBoolean("permissions_reviewed", true).putBoolean("permissions_review_deferred", false).apply()
       toast("مرور مجوزها به پایان رسید؛ انتخاب‌ها در تنظیمات قابل بازبینی‌اند")
       home()
       return
@@ -185,7 +222,7 @@ class MainActivity : Activity() {
         prefs().edit().putBoolean("consent_${f.key}", false).apply()
         showPermissionReview(index + 1)
       }
-      .setNeutralButton("بعداً") { _, _ -> home() }
+      .setNeutralButton("بعداً") { _, _ -> prefs().edit().putBoolean("permissions_review_deferred", true).apply(); home() }
       .setCancelable(false).show()
   }
 
