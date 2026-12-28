@@ -163,6 +163,7 @@ export class SafeFamState {
         const token = bearerToken(request); if (!token) throw new HttpError(401, "Device authentication required");
         const tokenHash = await digest(token), device = Object.values(db.devices).find(d => d.tokenHash === tokenHash);
         if (!device) throw new HttpError(401, "Invalid device token");
+        hit(db, "device:" + device.id, 120, 60 * 1000);
         device.lastSeenAt = Date.now();
         if (request.method === "GET" && path === "agent/settings") {
           await this.state.storage.put("state", db);
