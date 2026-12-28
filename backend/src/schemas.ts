@@ -7,8 +7,8 @@ export const username = z.string().toLowerCase().regex(/^[a-z][a-z0-9_.]{3,29}$/
 const password = z.string().min(8).max(128);
 export const credentials = z.object({ username, password });
 export const usernameQuery = z.object({ username }).strict();
-const words = z.string().max(200).transform((v) => v.trim().toLowerCase().split(/\s+/).join(' '));
-export const recovery = z.object({ username, words, newPassword: password }).strict();
+const recoveryCode = z.string().regex(/^[a-f0-9]{64}$/);
+export const recovery = z.object({ username, code1: recoveryCode, code2: recoveryCode, newPassword: password }).strict();
 export const passwordOnly = z.object({ password: z.string().min(1).max(128) }).strict();
 export const passwordChange = z.object({ currentPassword: z.string().min(1).max(128), newPassword: z.string().min(8).max(128) }).strict();
 export const login = credentials.extend({ remember: z.boolean().optional() });
