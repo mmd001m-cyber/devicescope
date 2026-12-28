@@ -188,11 +188,15 @@ export class AgentController {
         const device = await tx.device.findUnique({ where: { id: deviceId } });
         if (!device || device.revokedAt || device.tokenRevokedAt) throw new UnauthorizedException();
         const s = await tx.userSettings.findUnique({ where: { deviceId } });
-        const [usageLicensed, locationLicensed, activityLicensed] = await Promise.all([
+        const [usageLicensed, paidLocationLicensed, paidActivityLicensed] = await Promise.all([
           hasFeatureEntitlement(tx, device.userId, 'appUsage'),
           hasFeatureEntitlement(tx, device.userId, 'location'),
           hasFeatureEntitlement(tx, device.userId, 'activity'),
         ]);
+        // The time-limited demo grants only its documented location and activity modules.
+        // All non-demo devices remain deny-by-default without a paid entitlement.
+        const locationLicensed = device.demo || paidLocationLicensed;
+        const activityLicensed = device.demo || paidActivityLicensed;
         let accepted = 0, duplicates = 0, rejected = invalid.length;
         const records = await tx.consentRecord.findMany({ where: { deviceId }, orderBy: { decidedAt: 'asc' } });
         const history = (f: Feature) => records.filter((r) => r.feature === f);
