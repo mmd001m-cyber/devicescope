@@ -112,7 +112,7 @@ class MainActivity : Activity() {
 
   private fun pairDevice(rawCode: String) {
     val code = rawCode.trim()
-    if (code.length < 6 || code.length > 256) {
+    if (!code.matches(Regex("^[A-Fa-f0-9]{12}$"))) {
       toast("کد لایسنس معتبر نیست")
       return
     }
