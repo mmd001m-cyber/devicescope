@@ -54,3 +54,8 @@ The app contains an A–N catalog visible to the device owner. This catalog docu
 ## Verification still required
 
 CI must validate Prisma migrations, TypeScript, backend integration tests, schema tests, dependency audit, and Android compilation. Device testing is still required for each supported Android version, especially MediaProjection, foreground service behavior, permission revocation, Photo Picker/SAF, Notification Listener, Usage Access, and offline/reconnect behavior. CI success is not a substitute for real-device verification or platform-policy review.
+
+
+## Implementation checkpoint
+
+Foundation changes are isolated on `security/full-feature-foundation`. No release branch or `main` changes are included. CI results will be recorded after the current branch workflows complete.
