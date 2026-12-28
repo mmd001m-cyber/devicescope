@@ -116,9 +116,9 @@ class MainActivity : Activity() {
         Vault.save(this, "session", session!!)
         val next = r.data.optJSONArray("recoveryWords")
         if (next == null) home() else {
-          val list = (0 until next.length()).joinToString("\\n") { "${it + 1}. ${next.getString(it)}" }
+          val list = (0 until next.length()).joinToString("\n") { "${it + 1}. ${next.getString(it)}" }
           AlertDialog.Builder(this).setTitle("کد بازیابی جدید — کد قبلی باطل شد")
-            .setMessage("کد جدید را به ترتیب یادداشت و در جای امن و آفلاین نگهداری کنید. این کد فقط همین بار نمایش داده می‌شود.\\n\\n$list")
+            .setMessage("کد جدید را به ترتیب یادداشت و در جای امن و آفلاین نگهداری کنید. این کد فقط همین بار نمایش داده می‌شود.\n\n$list")
             .setCancelable(false).setPositiveButton("ذخیره کردم") { _, _ -> home() }.show()
         }
       }
