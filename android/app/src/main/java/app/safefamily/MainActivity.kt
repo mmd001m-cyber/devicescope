@@ -183,12 +183,11 @@ class MainActivity : Activity() {
     button("مرور مرحله‌ای مجوزها") { showPermissionReview(0) }
     if (prefs().getBoolean("bio", false)) button("خاموش کردن ورود با اثر انگشت") {
       Vault.save(this, "session", session!!); prefs().edit().putBoolean("bio", false).apply(); home()
-    } else button("تنظیمات: ورود با اثر انگشت") {
-      if (!biometricAvailable()) { toast("این دستگاه احراز هویت بیومتریک پشتیبانی‌شده ندارد"); return@button }
+    } else if (biometricAvailable()) button("تنظیمات: ورود با اثر انگشت") {
       runCatching { Vault.encryptor(true) }
         .onSuccess { c -> fingerprint(c) { Vault.save(this, "session", session!!, it); prefs().edit().putBoolean("bio", true).apply(); home() } }
         .onFailure { toast("ابتدا در تنظیمات گوشی اثر انگشت ثبت کنید") }
-    }
+    } else text("ورود با اثر انگشت در این دستگاه پشتیبانی نمی‌شود؛ ورود با رمز عبور در دسترس است.")
     button("خروج") {
       val old = session
       io({ api(this, "POST", "auth/logout", cookie = old) }) {
