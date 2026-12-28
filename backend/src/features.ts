@@ -49,8 +49,6 @@ export class AgentFeatureController {
   @Post('records')
   async ingest(@Body() body: unknown, @Req() req: DeviceRequest) {
     const { records } = parse(featureRecordBatch, body);
-    if (records.some((r) => Object.keys(r.metadata).some((k) => /^(body|message|phone|number|email|contactName|filePath|content|transcript|base64|rawData)$/i.test(k))))
-      throw new ForbiddenException('Sensitive content is not accepted by the metadata endpoint');
     return this.db.$transaction(async (tx) => {
       await lockDevice(tx, req.deviceId);
       const device = await tx.device.findUnique({ where: { id: req.deviceId } });
