@@ -9,7 +9,7 @@ data class FeatureSpec(
 )
 
 /**
- * DeviceScope A-N capability foundation.
+ * Safe Fam A-N capability foundation.
  * Product capability catalog only. A listed feature is not automatically active.
  * Each implementation must obtain its own Android/system authorization and explicit consent.
  */
