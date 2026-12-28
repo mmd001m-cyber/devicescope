@@ -190,8 +190,8 @@ export class AgentController {
         const s = await tx.userSettings.findUnique({ where: { deviceId } });
         const [usageLicensed, locationLicensed, activityLicensed] = await Promise.all([
           hasFeatureEntitlement(tx, device.userId, 'appUsage'),
-          hasFeatureEntitlement(tx, device.userId, 'location'),
-          hasFeatureEntitlement(tx, device.userId, 'activity'),
+          device.demo || hasFeatureEntitlement(tx, device.userId, 'location'),
+          device.demo || hasFeatureEntitlement(tx, device.userId, 'activity'),
         ]);
         let accepted = 0, duplicates = 0, rejected = invalid.length;
         const records = await tx.consentRecord.findMany({ where: { deviceId }, orderBy: { decidedAt: 'asc' } });
