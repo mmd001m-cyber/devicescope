@@ -11,6 +11,7 @@ export async function purgeAfterRevoke(tx: Prisma.TransactionClient, deviceId: s
   const window = { gte: from, ...(next && { lt: next }) };
   if (feature === 'location') await tx.location.deleteMany({ where: { deviceId, recordedAt: window } });
   if (feature === 'activity') await tx.activityEvent.deleteMany({ where: { deviceId, occurredAt: window } });
+  await tx.deviceFeatureRecord.deleteMany({ where: { deviceId, feature, occurredAt: window } });
   if (feature !== 'appUsage') return;
   // A daily total cannot be split, so a day that was partly switched off is removed whole.
   // Two days of slack covers every time zone.
