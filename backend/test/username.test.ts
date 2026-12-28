@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { test } from 'node:test';
 import { createApp } from '../src/app';
 
@@ -22,7 +22,8 @@ test('unique username and recovery words', async () => {
     assert.equal(await free(), true);
     const made = await call('register', { username, password });
     const words: string[] = made.json.data.recoveryWords;
-    assert.equal(words.length, 12);
+    assert.equal(words.length, 24);
+    assert.equal(stored.recoveryFingerprint, createHash('sha256').update(words.join(' ')).digest('hex'));
     assert.equal(await free(), false);
     assert.equal((await call('register', { username: username.toUpperCase(), password })).status, 409);
     const stored = await db.user.findUniqueOrThrow({ where: { username } });
@@ -39,7 +40,10 @@ test('unique username and recovery words', async () => {
     assert.equal((await call('login', { username, password: 'second-long-password' })).status, 200);
 
     assert.equal((await call('recovery-words', { password: 'wrong' }, done.cookie)).status, 403);
-    assert.equal((await call('recovery-words', { password: 'second-long-password' }, done.cookie)).json.data.recoveryWords.length, 12);
+    const rotated = (await call('recovery-words', { password: 'second-long-password' }, done.cookie)).json.data.recoveryWords;
+    assert.equal(rotated.length, 24);
+    const rotatedFingerprint = createHash('sha256').update(rotated.join(' ')).digest('hex');
+    assert.equal((await db.user.findUniqueOrThrow({ where: { username } })).recoveryFingerprint, rotatedFingerprint);
   } finally {
     await db.user.deleteMany({ where: { username } });
     await app.close();
