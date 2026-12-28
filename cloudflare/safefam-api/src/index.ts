@@ -193,10 +193,12 @@ export class SafeFamState {
         }
         if (request.method === "POST" && path === "agent/sync") {
           const b = await body(request);
-          if (!validUuid(b.batchId) || !Array.isArray(b.locations ?? []) || !Array.isArray(b.events ?? []) ||
-              (b.locations?.length ?? 0) > 200 || (b.events?.length ?? 0) > 200)
+          if (!validUuid(b.batchId) || (b.locations !== undefined && !Array.isArray(b.locations)) || (b.events !== undefined && !Array.isArray(b.events)))
             throw new HttpError(400, "Invalid sync batch");
-          if (device.batches.includes(b.batchId)) return response({ accepted: 0, duplicates: (b.locations?.length ?? 0) + (b.events?.length ?? 0), rejected: 0, invalid: [], replayed: true });
+          const locations = (b.locations ?? []) as Record<string, unknown>[];
+          const events = (b.events ?? []) as Record<string, unknown>[];
+          if (locations.length > 200 || events.length > 200) throw new HttpError(400, "Sync batch is too large");
+          if (device.batches.includes(b.batchId)) return response({ accepted: 0, duplicates: locations.length + events.length, rejected: 0, invalid: [], replayed: true });
           const start = device.demoStartedAt ?? 0, end = device.demoEndsAt ?? 0;
           const uploadOpen = end > 0 && Date.now() <= end + UPLOAD_GRACE_MS;
           let accepted = 0, rejected = 0, duplicates = 0;
@@ -214,9 +216,9 @@ export class SafeFamState {
             device.seenIds.push(id); accepted++;
           };
           if (uploadOpen) {
-            for (const row of (b.locations ?? []) as Record<string, unknown>[]) add("location", row, "recordedAt", "location");
-            for (const row of (b.events ?? []) as Record<string, unknown>[]) add("activity", row, "occurredAt", "event");
-          } else rejected = (b.locations?.length ?? 0) + (b.events?.length ?? 0);
+            for (const row of locations) add("location", row, "recordedAt", "location");
+            for (const row of events) add("activity", row, "occurredAt", "event");
+          } else rejected = locations.length + events.length;
           device.records = device.records.slice(-500); device.seenIds = device.seenIds.slice(-1000);
           device.batches.push(b.batchId); device.batches = device.batches.slice(-100);
           device.lastSyncAt = Date.now();
