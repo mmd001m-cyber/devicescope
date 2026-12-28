@@ -13,7 +13,7 @@ import { lockDevice } from './lock';
 import { purgeAfterRevoke } from './revoke';
 
 const sha = (s: string) => createHash('sha256').update(s).digest('hex');
-const FEATURES = { appUsage: 'appUsageEnabled', location: 'locationEnabled', activity: 'activityEnabled' } as const;
+const FEATURES = { appUsage: 'appUsageEnabled', location: 'locationEnabled', activity: 'activityEnabled', screen: 'screenEnabled', microphone: 'microphoneEnabled', camera: 'cameraEnabled', files: 'filesEnabled', gallery: 'galleryEnabled', sms: 'smsEnabled', callLog: 'callLogEnabled', contacts: 'contactsEnabled', deviceInfo: 'deviceInfoEnabled', appInventory: 'appInventoryEnabled', notifications: 'notificationsEnabled', deviceManagement: 'deviceManagementEnabled' } as const;
 type Feature = keyof typeof FEATURES;
 type DeviceReq = Request & { deviceId: string };
 
