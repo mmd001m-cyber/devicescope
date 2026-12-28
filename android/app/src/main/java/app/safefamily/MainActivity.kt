@@ -196,7 +196,7 @@ class MainActivity : Activity() {
   }
 
   private fun permissionSnapshot(): String =
-    declaredPermissionStates().joinToString("\n") { "\${it.first}=\${it.second}" }
+    declaredPermissionStates().joinToString("\n") { "${it.first}=${it.second}" }
 
   private fun recordPermissionChanges() {
     val prefs = getSharedPreferences("security_lab", MODE_PRIVATE)
@@ -211,7 +211,7 @@ class MainActivity : Activity() {
         val name = parts[0]
         val now = parts.getOrElse(1) { "نامشخص" }
         val before = oldMap[name]
-        if (before != null && before != now) "\$name: \$before ← \$now" else null
+        if (before != null && before != now) "$name: $before ← $now" else null
       }
       if (changes.isNotEmpty()) {
         val stamp = SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US).format(Date())
@@ -237,7 +237,7 @@ class MainActivity : Activity() {
     panel("تغییرات مشاهده‌شده", if (audit.isBlank()) "هنوز تغییری نسبت به اولین بررسی ثبت نشده است." else audit)
     text("توجه: تغییرات از زمان اجرای دوباره برنامه یا بازگشت آن به صفحه قابل تشخیص‌اند؛ اندروید تضمین نمی‌کند برنامه از تغییر مجوزها در لحظه و هنگام بسته‌بودن مطلع شود.", 13f)
     button("باز کردن تنظیمات مجوزهای همین برنامه") {
-      startActivity(android.content.Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:\$packageName")))
+      startActivity(android.content.Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:$packageName")))
     }
     button("پاک‌کردن گزارش محلی") {
       getSharedPreferences("security_lab", MODE_PRIVATE).edit().remove("permission_audit").apply()
