@@ -94,6 +94,16 @@ class MainActivity : Activity() {
     screen("Safe Family")
     val device = Vault.read(this, "device")
     text("گوشی: ${Build.MANUFACTURER} ${Build.MODEL}، Android ${Build.VERSION.RELEASE}\nوضعیت: ${if (device == null) "متصل نیست" else "متصل به حساب ${prefs().getString("owner", "")}"}")
+    button("فهرست قابلیت‌های DeviceScope") {
+      val labels = FeatureCatalog.all.map { it.title }.toTypedArray()
+      AlertDialog.Builder(this).setTitle("قابلیت‌ها و سطح دسترسی")
+        .setItems(labels) { _, which ->
+          val f = FeatureCatalog.all[which]
+          AlertDialog.Builder(this).setTitle(f.title)
+            .setMessage("اقدام صاحب دستگاه: ${f.ownerAction}\n\nمجوز/درگاه Android: ${f.platformGate}\n\nمحدوده ایمن: ${f.safeScope}\n\nوضعیت: در فهرست معماری ثبت شده؛ فعال‌سازی عملیاتی پس از پیاده‌سازی و تأیید مجوز انجام می‌شود.")
+            .setPositiveButton("متوجه شدم", null).show()
+        }.setNegativeButton("بستن", null).show()
+    }
     if (device == null) {
       val field = input("کد فعال‌سازی", code)
       button("دریافت کد آزمایشی") {
