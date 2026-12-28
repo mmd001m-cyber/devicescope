@@ -5,6 +5,8 @@ import { createApp } from '../src/app';
 
 test('partial sync, register race, audit trail, password change, logout-all', async () => {
   process.env.ALLOW_REGISTRATION = 'true';
+  process.env.RECOVERY_ENCRYPTION_KEY = Buffer.alloc(32, 7).toString('base64');
+  process.env.RECOVERY_FINGERPRINT_KEY = Buffer.alloc(32, 9).toString('base64');
   const { app, db } = await createApp();
   await app.listen(0, '127.0.0.1');
   const base = `${await app.getUrl()}/api/v1`;
