@@ -107,14 +107,11 @@ class MainActivity : Activity() {
   private fun recoveryScreen() {
     screen("بازیابی حساب Safe Fam")
     val server = input("آدرس سرور", prefs().getString("server", "")!!)
-    val user = input("نام کاربری")
     val code1 = input("کد بازیابی اول (۶۴ رقم هگزادسیمال)")
     val code2 = input("کد بازیابی دوم (۶۴ رقم هگزادسیمال)")
     val password = input("رمز عبور جدید (حداقل ۸ نویسه)", secret = true)
     val confirm = input("تکرار رمز عبور جدید", secret = true)
     button("بازیابی حساب") {
-      val name = user.text.toString().trim()
-      if (!Regex("^[a-zA-Z][a-zA-Z0-9_.]{3,29}$").matches(name)) { toast("نام کاربری معتبر نیست"); return@button }
       val first = code1.text.toString().trim().lowercase()
       val second = code2.text.toString().trim().lowercase()
       if (!Regex("^[a-f0-9]{64}$").matches(first) || !Regex("^[a-f0-9]{64}$").matches(second)) {
@@ -122,7 +119,7 @@ class MainActivity : Activity() {
       }
       if (password.text.length < 8 || password.text.toString() != confirm.text.toString()) { toast("رمز جدید باید حداقل ۸ نویسه باشد و با تکرار آن یکسان باشد"); return@button }
       prefs().edit().putString("server", server.text.toString().trim()).apply()
-      val body = JSONObject().put("username", name).put("code1", first).put("code2", second).put("newPassword", password.text.toString())
+      val body = JSONObject().put("code1", first).put("code2", second).put("newPassword", password.text.toString())
       io({ api(this, "POST", "auth/recover", body) }) { r ->
         session = r.cookie
         Vault.save(this, "session", session!!)
