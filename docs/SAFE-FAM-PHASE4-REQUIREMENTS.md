@@ -7,11 +7,11 @@ This document records the requested product behavior and the implementation boun
 - Account recovery uses exactly two independent cryptographically-random 256-bit values.
 - Each value is rendered as 64 lowercase hexadecimal characters. The pair is ordered: code 1 followed by code 2.
 - Recovery accepts only the two codes and the new password. It does not ask for username, email, phone, or an existing session.
-- The server locates the account through SHA-256(code1 + "." + code2), then verifies the salted scrypt hash with constant-time comparison.
-- A successful recovery rotates both codes, invalidates every prior session and outstanding pairing code, and returns the new pair once.
+- The server locates the account through an HMAC-SHA-256 fingerprint of the ordered pair, using a dedicated server secret, then verifies a salted scrypt verifier with constant-time comparison.
+- Recovery changes the account password only. Both recovery codes are permanent and immutable; recovery never rotates, replaces, or returns them. Existing sessions and outstanding pairing codes are revoked after successful recovery.
 - A global append-only fingerprint registry plus unique database constraints prevents re-issuing a pair, including after rotation or account deletion.
-- Screenshots are allowed. The app must not set FLAG_SECURE on the recovery-code screen. Users are warned to store the pair safely and preserve order.
-- Legacy 24-word recovery credentials are not accepted by the new recovery endpoint. A migration/upgrade flow must be provided before production rollout to avoid locking out existing accounts.
+- Screenshots are allowed. The app must not set FLAG_SECURE on the recovery-code screen. Users are warned to store the pair safely and preserve order. No user-facing option, API, or screen for redisplaying stored codes is included in this phase.
+- Legacy 24-word recovery credentials are not accepted. The owner has confirmed no accounts were created with that legacy format, so no 24-word migration path is required.
 
 ## 2. License commerce
 
@@ -88,7 +88,7 @@ Not yet implemented / not release-ready:
 - License purchase/order/receipt workflows, admin web panel, support chat, and Rubika notification adapter are not implemented.
 - Target deletion with license consumption semantics is not implemented.
 - SOS is still only a test endpoint; the requested user-controlled SOS switch and external-affordance lifecycle are not implemented.
-- Existing legacy 24-word recovery accounts need an explicit migration path.
+- Existing accounts created before encrypted recovery storage was deployed have no recoverable ciphertext; they require a carefully designed re-enrollment path before relying on server-side redisplay.
 - No Android device test or successful CI run for this commit has yet been recorded.
 
 Do not deploy or enable paid production sales until the outstanding items and the complete test matrix are implemented and verified.
