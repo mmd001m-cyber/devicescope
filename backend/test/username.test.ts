@@ -28,12 +28,15 @@ test('unique username and recovery words', async () => {
     const stored = await db.user.findUniqueOrThrow({ where: { username } });
     assert.ok(!stored.recoveryHash.includes(words[0] + ' '));
     assert.equal(stored.recoveryFingerprint, createHash('sha256').update(words.join(' ')).digest('hex'));
+    assert.equal(await db.recoveryCodeFingerprint.count({ where: { fingerprint: stored.recoveryFingerprint! } }), 1);
 
     const recover = (w: string) => call('recover', { username, words: w, newPassword: 'second-long-password' });
     assert.equal((await recover('abandon '.repeat(12))).status, 401);
     const done = await recover(`  ${words.join('  ').toUpperCase()} `);
     assert.equal(done.status, 200);
     assert.notDeepEqual(done.json.data.recoveryWords, words);
+    const firstFingerprint = createHash('sha256').update(words.join(' ')).digest('hex');
+    assert.equal(await db.recoveryCodeFingerprint.count({ where: { fingerprint: firstFingerprint } }), 1);
     assert.equal((await call('me', undefined, made.cookie)).status, 401); // old sessions ended
     assert.equal((await recover(words.join(' '))).status, 401); // single use
     assert.equal((await call('login', { username, password })).status, 401);
@@ -44,6 +47,8 @@ test('unique username and recovery words', async () => {
     assert.equal(rotated.length, 24);
     const rotatedFingerprint = createHash('sha256').update(rotated.join(' ')).digest('hex');
     assert.equal((await db.user.findUniqueOrThrow({ where: { username } })).recoveryFingerprint, rotatedFingerprint);
+    assert.equal(await db.recoveryCodeFingerprint.count({ where: { fingerprint: firstFingerprint } }), 1);
+    assert.equal(await db.recoveryCodeFingerprint.count(), 3);
   } finally {
     await db.user.deleteMany({ where: { username } });
     await app.close();
