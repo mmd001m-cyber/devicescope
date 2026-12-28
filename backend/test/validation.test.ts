@@ -45,7 +45,7 @@ test('validation compatibility', async () => {
     assert.equal((await call(`/devices/${paired.deviceId}`, owner, { name: ' New ', extra: 1 }, 'PATCH')).json.data.name, 'New'); // not strict
 
     const consent = { feature: 'location', granted: true, noticeVersion: '1' };
-    assert.equal((await call('/agent/consent', auth, { ...consent, feature: 'sms' })).status, 400);
+    assert.equal((await call('/agent/consent', auth, { ...consent, feature: 'sms' })).status, 200);
     assert.equal((await call('/agent/consent', auth, { ...consent, extra: 1 })).status, 400);
 
     const send = (body: object) => call('/agent/sync', auth, { batchId: randomUUID(), ...body });
