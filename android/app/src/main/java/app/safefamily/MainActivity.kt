@@ -8,6 +8,9 @@ import android.content.pm.PackageManager
 import android.hardware.biometrics.BiometricPrompt
 import android.os.Build
 import android.os.Bundle
+import android.graphics.Color
+import android.graphics.drawable.GradientDrawable
+import android.view.Gravity
 import android.os.CancellationSignal
 import android.text.InputType
 import android.view.View
@@ -30,18 +33,65 @@ class MainActivity : Activity() {
   override fun onNewIntent(i: Intent) { super.onNewIntent(i); readLink(i); if (session != null) home() }
   private fun readLink(i: Intent) { i.data?.getQueryParameter("code")?.let { code = it } }
 
-  private fun screen(title: String) {
-    box = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(48, 96, 48, 48); layoutDirection = View.LAYOUT_DIRECTION_RTL }
-    setContentView(ScrollView(this).apply { addView(box) })
-    text(title, 24f)
+  private val ink = Color.rgb(238, 245, 252)
+  private val muted = Color.rgb(151, 169, 190)
+  private val accent = Color.rgb(43, 210, 178)
+  private val surface = Color.rgb(17, 31, 49)
+
+  private fun shape(color: Int, radius: Float = 24f) = GradientDrawable().apply {
+    setColor(color); cornerRadius = radius
   }
-  private fun text(t: String, size: Float = 15f) = TextView(this).apply { text = t; textSize = size; setPadding(0, 16, 0, 16); box.addView(this) }
+  private fun screen(title: String) {
+    box = LinearLayout(this).apply {
+      orientation = LinearLayout.VERTICAL
+      setPadding(22, 30, 22, 32)
+      layoutDirection = View.LAYOUT_DIRECTION_RTL
+      background = shape(Color.rgb(7, 17, 31), 0f)
+    }
+    setContentView(ScrollView(this).apply {
+      setBackgroundColor(Color.rgb(7, 17, 31))
+      isFillViewport = true
+      addView(box)
+    })
+    text("SAFE FAM  •  DEVICE PROTECTION", 11f).apply { setTextColor(accent); letterSpacing = .12f }
+    text(title, 27f).apply { setTextColor(ink); setPadding(0, 8, 0, 20); typeface = android.graphics.Typeface.DEFAULT_BOLD }
+  }
+  private fun text(t: String, size: Float = 15f) = TextView(this).apply {
+    text = t; textSize = size; setTextColor(muted); setLineSpacing(3f, 1f)
+    setPadding(0, 10, 0, 10); box.addView(this)
+  }
+  private fun section(t: String) = TextView(this).apply {
+    text = t; textSize = 13f; setTextColor(accent); typeface = android.graphics.Typeface.DEFAULT_BOLD
+    setPadding(2, 20, 2, 8); box.addView(this)
+  }
+  private fun panel(title: String, detail: String) {
+    val card = LinearLayout(this).apply {
+      orientation = LinearLayout.VERTICAL; layoutDirection = View.LAYOUT_DIRECTION_RTL
+      setPadding(18, 14, 18, 14); background = shape(surface)
+    }
+    card.addView(TextView(this).apply {
+      text = title; textSize = 16f; setTextColor(ink); typeface = android.graphics.Typeface.DEFAULT_BOLD
+      setPadding(0, 4, 0, 8)
+    })
+    card.addView(TextView(this).apply {
+      text = detail; textSize = 13f; setTextColor(muted); setLineSpacing(3f, 1f)
+    })
+    val lp = LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = 10 }
+    box.addView(card, lp)
+  }
   private fun input(hint: String, value: String = "", secret: Boolean = false) = EditText(this).apply {
     this.hint = hint; setText(value)
     inputType = InputType.TYPE_CLASS_TEXT or (if (secret) InputType.TYPE_TEXT_VARIATION_PASSWORD else InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS)
     box.addView(this)
   }
-  private fun button(t: String, run: () -> Unit) = Button(this).apply { text = t; setOnClickListener { run() }; box.addView(this) }
+  private fun button(t: String, run: () -> Unit) = Button(this).apply {
+    text = t; isAllCaps = false; textSize = 14f; setTextColor(Color.rgb(5, 25, 34))
+    typeface = android.graphics.Typeface.DEFAULT_BOLD
+    background = shape(accent, 18f); minimumHeight = 54
+    setPadding(18, 8, 18, 8)
+    val lp = LinearLayout.LayoutParams(-1, -2).apply { topMargin = 5; bottomMargin = 5 }
+    setOnClickListener { run() }; box.addView(this, lp)
+  }
   private fun toast(t: String) = Toast.makeText(this, t, Toast.LENGTH_LONG).show()
   private fun ask(t: String, yes: () -> Unit) {
     AlertDialog.Builder(this).setMessage(t).setPositiveButton("موافقم") { _, _ -> yes() }.setNegativeButton("انصراف", null).show()
@@ -93,10 +143,16 @@ class MainActivity : Activity() {
   }
 
   private fun home() {
-    screen("Safe Family")
+    screen("مرکز امنیت خانواده")
     val device = Vault.read(this, "device")
-    text("گوشی: ${Build.MANUFACTURER} ${Build.MODEL}، Android ${Build.VERSION.RELEASE}\nوضعیت: ${if (device == null) "متصل نیست" else "متصل به حساب ${prefs().getString("owner", "")}"}")
-    button("فهرست قابلیت‌های DeviceScope") {
+    val connected = device != null
+    panel(
+      if (connected) "● دستگاه متصل و آماده است" else "○ هنوز دستگاهی متصل نشده",
+      "گوشی: ${Build.MANUFACTURER} ${Build.MODEL}  •  Android ${Build.VERSION.RELEASE}\n" +
+        if (connected) "حساب مالک: ${prefs().getString("owner", "")}" else "برای شروع، این گوشی را با کد فعال‌سازی حساب خودتان پیوند دهید."
+    )
+    section("مدیریت و حریم خصوصی")
+    button("فهرست قابلیت‌ها و مجوزهای دستگاه") {
       val labels = FeatureCatalog.all.map { it.title }.toTypedArray()
       AlertDialog.Builder(this).setTitle("قابلیت‌ها و سطح دسترسی")
         .setItems(labels) { _, which ->
@@ -107,6 +163,8 @@ class MainActivity : Activity() {
         }.setNegativeButton("بستن", null).show()
     }
     if (device == null) {
+      section("اتصال امن دستگاه")
+      panel("اتصال فقط با تأیید شما", "کد فعال‌سازی را از حساب خودتان دریافت کنید. هیچ دستگاه ناشناسی بدون تأیید شما متصل نمی‌شود.")
       val field = input("کد فعال‌سازی", code)
       button("دریافت کد آزمایشی") {
         io({ api(this, "POST", "devices/pairing-code", JSONObject().put("demo", true), session) }) { field.setText(it.data.getString("code")) }
@@ -122,6 +180,8 @@ class MainActivity : Activity() {
         }
       }
     } else {
+      section("ابزارهای ایمنی")
+      panel("دموی محدود و قابل توقف", "فقط داده‌های نمایشیِ اعلام‌شده با اعلان دائمی ارسال می‌شوند. هر زمان بخواهید می‌توانید دمو را متوقف کنید.")
       button("شروع دموی ۲ دقیقه‌ای") {
         ask("مکان و روشن/خاموش شدن صفحه این گوشی برای حساب ${prefs().getString("owner", "")} ارسال می‌شود. با اعلان دائمی قابل مشاهده و توقف است.") { startDemo() }
       }
@@ -130,6 +190,7 @@ class MainActivity : Activity() {
         io({ api(this, "POST", "agent/sos-test", JSONObject().put("clientEventId", java.util.UUID.randomUUID().toString()), bearer = device) }) { toast("SOS آزمایشی ثبت شد") }
       }
     }
+    section("حساب و ورود امن")
     if (prefs().getBoolean("bio", false)) button("خاموش کردن ورود با اثر انگشت") {
       Vault.save(this, "session", session!!); prefs().edit().putBoolean("bio", false).apply(); home()
     } else button("تنظیمات: ورود با اثر انگشت") {
