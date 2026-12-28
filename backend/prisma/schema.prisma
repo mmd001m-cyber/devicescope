@@ -12,6 +12,10 @@ model User {
   username     String        @unique // lowercase, never changed
   recoveryHash String        @default("") @map("recovery_hash")
   recoveryFingerprint String? @unique @map("recovery_fingerprint")
+  recoveryCiphertext Bytes? @map("recovery_ciphertext")
+  recoveryNonce Bytes? @map("recovery_nonce")
+  recoveryAuthTag Bytes? @map("recovery_auth_tag")
+  recoveryKeyVersion Int? @map("recovery_key_version")
   passwordHash String        @map("password_hash")
   createdAt    DateTime      @default(now()) @map("created_at") @db.Timestamptz(3)
   demoUsedAt   DateTime?     @map("demo_used_at") @db.Timestamptz(3)
