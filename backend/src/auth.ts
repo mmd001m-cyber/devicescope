@@ -1,7 +1,7 @@
 import { Inject, Body, CanActivate, ConflictException, Controller, ExecutionContext, ForbiddenException, Get, HttpCode, Injectable, OnModuleDestroy, OnModuleInit, Post, Query, Req, Res, UnauthorizedException, UseGuards } from '@nestjs/common';
 import { Prisma, PrismaClient } from '@prisma/client';
 import type { Request, Response } from 'express';
-import { createHash, randomBytes, scrypt, timingSafeEqual } from 'node:crypto';
+import { createCipheriv, createDecipheriv, createHash, createHmac, randomBytes, scrypt, timingSafeEqual } from 'node:crypto';
 import { credentials, login as loginInput, passwordChange, passwordOnly, recovery, usernameQuery } from './schemas';
 import { audit } from './audit';
 import { parse } from './common';
@@ -14,7 +14,21 @@ const derive = (p: string, salt: Buffer) =>
   new Promise<Buffer>((ok, no) => scrypt(p, salt, 64, PARAMS, (e, k) => (e ? no(e) : ok(k))));
 const sha = (s: string) => createHash('sha256').update(s).digest('hex');
 const makeRecoveryCodes = () => [randomBytes(32).toString('hex'), randomBytes(32).toString('hex')];
-const recoveryFingerprint = (codes: string[]) => sha(codes.join('.'));
+function secretKey(name: string): Buffer {
+  const raw = process.env[name];
+  if (!raw) throw new Error(name + ' is required');
+  const key = Buffer.from(raw, 'base64');
+  if (key.length !== 32) throw new Error(name + ' must be a base64-encoded 32-byte key');
+  return key;
+}
+const recoveryFingerprint = (codes: string[]) => createHmac('sha256', secretKey('RECOVERY_FINGERPRINT_KEY')).update('safe-fam:recovery:v1\\0').update(codes.join('.')).digest('hex');
+function encryptRecoveryCodes(codes: string[]) {
+  const nonce = randomBytes(12);
+  const cipher = createCipheriv('aes-256-gcm', secretKey('RECOVERY_ENCRYPTION_KEY'), nonce);
+  cipher.setAAD(Buffer.from('safe-fam:recovery:v1'));
+  const ciphertext = Buffer.concat([cipher.update(JSON.stringify({ code1: codes[0], code2: codes[1] }), 'utf8'), cipher.final()]);
+  return { recoveryCiphertext: ciphertext, recoveryNonce: nonce, recoveryAuthTag: cipher.getAuthTag(), recoveryKeyVersion: 1 };
+}
 const recoverySecret = (codes: string[]) => codes.join('.');
 const COOKIE = 'ds_session';
 const TTL = 7 * 86_400_000;
@@ -106,8 +120,9 @@ export class AuthController {
       codes = makeRecoveryCodes();
       try {
         const fingerprint = recoveryFingerprint(codes);
+        const encrypted = encryptRecoveryCodes(codes);
         user = await this.db.$transaction(async (tx) => {
-          const created = await tx.user.create({ data: { username, passwordHash, recoveryHash: await hash(recoverySecret(codes)), recoveryFingerprint: fingerprint }, select: { id: true, username: true } });
+          const created = await tx.user.create({ data: { username, passwordHash, recoveryHash: await hash(recoverySecret(codes)), recoveryFingerprint: fingerprint, ...encrypted }, select: { id: true, username: true } });
           await tx.recoveryCodeFingerprint.create({ data: { fingerprint } });
           return created;
         });
@@ -125,72 +140,37 @@ export class AuthController {
     return { username, recoveryCodes: codes };
   }
 
-  // Sets a new password, replaces the words and ends every session.
+  // Recovery changes the password only. The ordered 256-bit pair is permanent.
   @Post('recover') @HttpCode(200)
   async recover(@Body() body: unknown, @Req() req: Request, @Res({ passthrough: true }) res: Response) {
     csrf(req);
-    this.limiter.hit(`ip:${req.ip}`, 20);
+    this.limiter.hit('ip:' + req.ip, 20);
     const { code1, code2, newPassword } = parse(recovery, body);
     const suppliedCodes = [code1, code2];
     const suppliedFingerprint = recoveryFingerprint(suppliedCodes);
-    this.limiter.hit(`recover:${suppliedFingerprint}:${req.ip}`, 5);
-    this.limiter.hit(`recover:${req.ip}`, 100);
+    this.limiter.hit('recover:' + suppliedFingerprint + ':' + req.ip, 5);
+    this.limiter.hit('recover:' + req.ip, 100);
     const user = await this.db.user.findUnique({ where: { recoveryFingerprint: suppliedFingerprint } });
-    const wrong = new UnauthorizedException('Invalid recovery codes');
     const validCodes = await matches(recoverySecret(suppliedCodes), user?.recoveryHash);
-    if (!user || !validCodes) throw wrong;
-    let next: string[] = [];
-    let completed = false;
-    // Historical fingerprints are never deleted: even rotated codes can never be reissued.
-    for (let attempt = 0; attempt < 5 && !completed; attempt++) {
-      next = makeRecoveryCodes();
-      const fingerprint = recoveryFingerprint(next);
-      const data = { passwordHash: await hash(newPassword), recoveryHash: await hash(recoverySecret(next)), recoveryFingerprint: fingerprint };
-      try {
-        await this.db.$transaction(async (tx) => {
-          const { count } = await tx.user.updateMany({ where: { id: user.id, recoveryHash: user.recoveryHash }, data });
-          if (!count) throw wrong;
-          await tx.recoveryCodeFingerprint.create({ data: { fingerprint } });
-          await tx.session.updateMany({ where: { userId: user.id, revokedAt: null }, data: { revokedAt: new Date() } });
-          await tx.pairingCode.deleteMany({ where: { userId: user.id } });
-          await audit(tx, { userId: user.id, ip: req.ip }, 'auth.recover');
-        });
-        completed = true;
-      } catch (e) {
-        if (e instanceof Prisma.PrismaClientKnownRequestError && e.code === 'P2002' && String(e.meta?.target ?? '').includes('fingerprint')) continue;
-        throw e;
-      }
-    }
-    if (!completed) throw new ConflictException('Could not allocate a never-before-used recovery code; try again');
+    if (!user || !validCodes) throw new UnauthorizedException('Invalid recovery codes');
+    await this.db.$transaction(async (tx) => {
+      const { count } = await tx.user.updateMany({
+        where: { id: user.id, recoveryFingerprint: suppliedFingerprint, recoveryHash: user.recoveryHash },
+        data: { passwordHash: await hash(newPassword) },
+      });
+      if (!count) throw new UnauthorizedException('Invalid recovery codes');
+      await tx.session.updateMany({ where: { userId: user.id, revokedAt: null }, data: { revokedAt: new Date() } });
+      await tx.pairingCode.deleteMany({ where: { userId: user.id } });
+      await audit(tx, { userId: user.id, ip: req.ip }, 'auth.recover');
+    });
     await this.start(user.id, res);
-    return { recoveryCodes: next };
+    return { recovered: true };
   }
 
-  @Post('recovery-words') @HttpCode(200) @UseGuards(AuthGuard)
-  async newWords(@Body() body: unknown, @Req() req: Authed) {
-    this.limiter.hit(`password:${req.userId}`, 5);
-    const { password } = parse(passwordOnly, body);
-    const user = await this.db.user.findUniqueOrThrow({ where: { id: req.userId } });
-    if (!(await matches(password, user.passwordHash))) throw new ForbiddenException('Wrong password');
-    let codes: string[] = [];
-    let updated = false;
-    for (let attempt = 0; attempt < 5 && !updated; attempt++) {
-      codes = makeRecoveryCodes();
-      const fingerprint = recoveryFingerprint(codes);
-      try {
-        await this.db.$transaction(async (tx) => {
-          await tx.recoveryCodeFingerprint.create({ data: { fingerprint } });
-          await tx.user.update({ where: { id: req.userId }, data: { recoveryHash: await hash(recoverySecret(codes)), recoveryFingerprint: fingerprint } });
-          await audit(tx, req, 'auth.recovery-words');
-        });
-        updated = true;
-      } catch (e) {
-        if (e instanceof Prisma.PrismaClientKnownRequestError && e.code === 'P2002' && String(e.meta?.target ?? '').includes('fingerprint')) continue;
-        throw e;
-      }
-    }
-    if (!updated) throw new ConflictException('Could not allocate a never-before-used recovery code; try again');
-    return { recoveryCodes: codes };
+  // Recovery credentials are immutable; no endpoint may rotate or replace them.
+  @Post('recovery-words') @HttpCode(410) @UseGuards(AuthGuard)
+  recoveryWordsDisabled() {
+    throw new ForbiddenException('Recovery codes are permanent and cannot be changed');
   }
 
   @Post('login') @HttpCode(200)
