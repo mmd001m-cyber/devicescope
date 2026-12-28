@@ -52,7 +52,9 @@ function constantEqual(a: Uint8Array, b: Uint8Array): boolean {
 }
 function cookieToken(request: Request): string | null {
   const value = request.headers.get("cookie") ?? "";
-  return value.match(/(?:^|;\\s*)ds_session=([a-f0-9]{64})(?:;|$)/)?.[1] ?? null;
+  const pair = value.split(";").map(part => part.trim()).find(part => part.startsWith("ds_session="));
+  const token = pair?.slice("ds_session=".length);
+  return token && /^[a-f0-9]{64}$/.test(token) ? token : null;
 }
 function bearerToken(request: Request): string | null {
   return request.headers.get("authorization")?.match(/^Bearer ([a-f0-9]{64})$/)?.[1] ?? null;
@@ -89,7 +91,7 @@ export class SafeFamState {
     let db = (await this.state.storage.get<Store>("state")) ?? structuredClone(EMPTY);
     prune(db);
     const url = new URL(request.url);
-    const path = url.pathname.replace(/^\\/api\\/v1\\/?/, "");
+    const path = url.pathname.startsWith(API_BASE) ? url.pathname.slice(API_BASE.length) : url.pathname;
     const ip = request.headers.get("x-client-ip") ?? "unknown";
     try {
       if (request.method !== "GET" && request.headers.get("x-requested-with") !== "devicescope")
