@@ -64,13 +64,19 @@ export function splitBatch({ batchId, usage = [], locations = [], events = [] }:
     invalid,
   };
 }
-export const consent = z.object({ feature: z.enum(['appUsage', 'location', 'activity']), granted: z.boolean(), noticeVersion: z.string().min(1).max(20), decidedAt: time.optional() }).strict()
+export const featureKeys = ['location', 'screen', 'microphone', 'camera', 'files', 'gallery', 'sms', 'callLog', 'contacts', 'deviceInfo', 'appInventory', 'notifications', 'activity', 'deviceManagement'] as const;
+export const featureKey = z.enum(featureKeys);
+export const consent = z.object({ feature: z.enum(['appUsage', ...featureKeys]), granted: z.boolean(), noticeVersion: z.string().min(1).max(20), decidedAt: time.optional() }).strict()
   // Only a switch-off may be backdated; a grant always counts from when the server receives it.
   .refine((c) => !c.granted || c.decidedAt === undefined);
 export const pair = z.object({ code: z.string().regex(/^[A-F0-9]{12}$/), name: z.string().trim().min(1).max(60), model: z.string().min(1).max(60), androidVersion: z.string().min(1).max(20) }).strict();
 // The web panel may only switch features off; switching on happens on the phone.
 export const webSettings = z.object({
   appUsageEnabled: z.literal(false), locationEnabled: z.literal(false), activityEnabled: z.literal(false),
+  screenEnabled: z.literal(false), microphoneEnabled: z.literal(false), cameraEnabled: z.literal(false),
+  filesEnabled: z.literal(false), galleryEnabled: z.literal(false), smsEnabled: z.literal(false),
+  callLogEnabled: z.literal(false), contactsEnabled: z.literal(false), deviceInfoEnabled: z.literal(false),
+  appInventoryEnabled: z.literal(false), notificationsEnabled: z.literal(false), deviceManagementEnabled: z.literal(false),
   syncIntervalMin: z.number().int().min(60).max(1440), retentionDays: z.number().int().min(1).max(365),
 }).partial().strict();
 
@@ -79,3 +85,14 @@ const page = { limit: z.coerce.number().int().min(1).max(200).default(50), curso
 const instant = z.string().datetime({ offset: true });
 export const usageQuery = z.object({ ...page, from: z.string().date().optional(), to: z.string().date().optional() }).strict();
 export const timeQuery = z.object({ ...page, from: instant.optional(), to: instant.optional() }).strict();
+
+const metadataValue = z.union([z.string().max(512), z.number().finite(), z.boolean(), z.null()]);
+export const featureRecordBatch = z.object({
+  records: z.array(z.object({
+    clientEventId: id,
+    feature: featureKey,
+    occurredAt: time,
+    offline,
+    metadata: z.record(z.string().regex(/^[a-zA-Z][a-zA-Z0-9_]{0,39}$/), metadataValue).refine((v) => Object.keys(v).length <= 32 && JSON.stringify(v).length <= 4096),
+  }).strict()).max(100),
+}).strict().refine((v) => new Set(v.records.map((r) => r.clientEventId)).size === v.records.length);
