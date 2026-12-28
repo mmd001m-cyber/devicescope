@@ -94,6 +94,6 @@ export const featureRecordBatch = z.object({
     feature: featureKey,
     occurredAt: time,
     offline,
-    metadata: z.record(metadataKey, metadataValue).refine((v) => Object.keys(v).length <= 16 && JSON.stringify(v).length <= 2048),
+    metadata: z.partialRecord(metadataKey, metadataValue).refine((v) => Object.keys(v).length <= 16 && JSON.stringify(v).length <= 2048),
   }).strict()).max(100),
 }).strict().refine((v) => new Set(v.records.map((r) => r.clientEventId)).size === v.records.length);
