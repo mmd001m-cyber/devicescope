@@ -26,6 +26,7 @@ export class RetentionCleanup implements OnModuleInit, OnModuleDestroy {
       this.db.appUsage.deleteMany({ where: { device, usageDate: { lt: beforeDay } } }),
       this.db.callLog.deleteMany({ where: { device, occurredAt: { lt: before } } }),
       this.db.syncLog.deleteMany({ where: { device, startedAt: { lt: before } } }),
+      this.db.deviceFeatureRecord.deleteMany({ where: { device, occurredAt: { lt: before } } }),
     ]);
   }
 
