@@ -14,7 +14,9 @@ const FORMAT = /^scrypt\$32768\$8\$3\$([a-f0-9]{32})\$([a-f0-9]{128})$/;
 const derive = (p: string, salt: Buffer) =>
   new Promise<Buffer>((ok, no) => scrypt(p, salt, 64, PARAMS, (e, k) => (e ? no(e) : ok(k))));
 const sha = (s: string) => createHash('sha256').update(s).digest('hex');
-const recoveryFingerprint = (words: string[]) => sha(words.join(' ').trim().toLowerCase());
+const makeRecoveryCodes = () => [randomBytes(32).toString('hex'), randomBytes(32).toString('hex')];
+const recoveryFingerprint = (codes: string[]) => sha(codes.join('.'));
+const recoverySecret = (codes: string[]) => codes.join('.');
 const COOKIE = 'ds_session';
 const TTL = 7 * 86_400_000;
 const REMEMBER_TTL = 30 * 86_400_000;
@@ -98,15 +100,15 @@ export class AuthController {
     const { username, password } = parse(credentials, body);
     if (await this.db.user.findUnique({ where: { username } })) throw new ConflictException('Username is taken');
     const passwordHash = await hash(password);
-    let words: string[] = [];
+    let codes: string[] = [];
     let user: { id: string; username: string } | undefined;
     // The database unique index is the final authority. Retry only recovery-fingerprint collisions.
     for (let attempt = 0; attempt < 5 && !user; attempt++) {
-      words = recoveryWords();
+      codes = makeRecoveryCodes();
       try {
-        const fingerprint = recoveryFingerprint(words);
+        const fingerprint = recoveryFingerprint(codes);
         user = await this.db.$transaction(async (tx) => {
-          const created = await tx.user.create({ data: { username, passwordHash, recoveryHash: await hash(words.join(' ')), recoveryFingerprint: fingerprint }, select: { id: true, username: true } });
+          const created = await tx.user.create({ data: { username, passwordHash, recoveryHash: await hash(recoverySecret(codes)), recoveryFingerprint: fingerprint }, select: { id: true, username: true } });
           await tx.recoveryCodeFingerprint.create({ data: { fingerprint } });
           return created;
         });
@@ -121,7 +123,7 @@ export class AuthController {
     }
     if (!user) throw new ConflictException('Could not allocate a unique recovery code; try again');
     await this.start(user.id, res);
-    return { username, recoveryWords: words };
+    return { username, recoveryCodes: codes };
   }
 
   // Sets a new password, replaces the words and ends every session.
@@ -129,19 +131,20 @@ export class AuthController {
   async recover(@Body() body: unknown, @Req() req: Request, @Res({ passthrough: true }) res: Response) {
     csrf(req);
     this.limiter.hit(`ip:${req.ip}`, 20);
-    const { username, words, newPassword } = parse(recovery, body);
+    const { username, code1, code2, newPassword } = parse(recovery, body);
+    const suppliedCodes = [code1, code2];
     this.limiter.hit(`recover:${username}:${req.ip}`, 5);
     this.limiter.hit(`recover:${username}`, 100);
     const user = await this.db.user.findUnique({ where: { username } });
     const wrong = new UnauthorizedException('Wrong username or recovery words');
-    if (!(await matches(words, user?.recoveryHash)) || !user) throw wrong;
+    if (!(await matches(recoverySecret(suppliedCodes), user?.recoveryHash)) || !user) throw wrong;
     let next: string[] = [];
     let completed = false;
     // Historical fingerprints are never deleted: even rotated codes can never be reissued.
     for (let attempt = 0; attempt < 5 && !completed; attempt++) {
-      next = recoveryWords();
+      next = makeRecoveryCodes();
       const fingerprint = recoveryFingerprint(next);
-      const data = { passwordHash: await hash(newPassword), recoveryHash: await hash(next.join(' ')), recoveryFingerprint: fingerprint };
+      const data = { passwordHash: await hash(newPassword), recoveryHash: await hash(recoverySecret(next)), recoveryFingerprint: fingerprint };
       try {
         await this.db.$transaction(async (tx) => {
           const { count } = await tx.user.updateMany({ where: { id: user.id, recoveryHash: user.recoveryHash }, data });
@@ -159,7 +162,7 @@ export class AuthController {
     }
     if (!completed) throw new ConflictException('Could not allocate a never-before-used recovery code; try again');
     await this.start(user.id, res);
-    return { username, recoveryWords: next };
+    return { username, recoveryCodes: next };
   }
 
   @Post('recovery-words') @HttpCode(200) @UseGuards(AuthGuard)
@@ -168,15 +171,15 @@ export class AuthController {
     const { password } = parse(passwordOnly, body);
     const user = await this.db.user.findUniqueOrThrow({ where: { id: req.userId } });
     if (!(await matches(password, user.passwordHash))) throw new ForbiddenException('Wrong password');
-    let words: string[] = [];
+    let codes: string[] = [];
     let updated = false;
     for (let attempt = 0; attempt < 5 && !updated; attempt++) {
-      words = recoveryWords();
-      const fingerprint = recoveryFingerprint(words);
+      codes = makeRecoveryCodes();
+      const fingerprint = recoveryFingerprint(codes);
       try {
         await this.db.$transaction(async (tx) => {
           await tx.recoveryCodeFingerprint.create({ data: { fingerprint } });
-          await tx.user.update({ where: { id: req.userId }, data: { recoveryHash: await hash(words.join(' ')), recoveryFingerprint: fingerprint } });
+          await tx.user.update({ where: { id: req.userId }, data: { recoveryHash: await hash(recoverySecret(codes)), recoveryFingerprint: fingerprint } });
           await audit(tx, req, 'auth.recovery-words');
         });
         updated = true;
@@ -186,7 +189,7 @@ export class AuthController {
       }
     }
     if (!updated) throw new ConflictException('Could not allocate a never-before-used recovery code; try again');
-    return { recoveryWords: words };
+    return { recoveryCodes: codes };
   }
 
   @Post('login') @HttpCode(200)
