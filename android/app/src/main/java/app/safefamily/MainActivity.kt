@@ -26,6 +26,7 @@ class MainActivity : Activity() {
 
   override fun onCreate(state: Bundle?) {
     super.onCreate(state)
+    if (prefs().getString("server", "").isNullOrBlank()) prefs().edit().putString("server", defaultServer).apply()
     val linkedToken = Vault.read(this, "device")
     if (linkedToken.isNullOrBlank()) enrollmentScreen() else linkedScreen()
   }
@@ -93,11 +94,11 @@ class MainActivity : Activity() {
     screen("اتصال دستگاه")
     panel(
       "این گوشی به‌عنوان Target ثبت می‌شود",
-      "برای اتصال، کد لایسنس خریداری‌شده را از خریدار دریافت کنید یا QR اختصاصی اتصال را اسکن کنید. ورود به حساب و داشبورد در وب‌پنل انجام می‌شود، نه در این برنامه."
+      "برای اتصال، کد یک‌بارمصرف را از پنل مالک دستگاه دریافت کنید یا QR اختصاصی اتصال را اسکن کنید. ورود به حساب و داشبورد در وب‌پنل انجام می‌شود، نه در این برنامه."
     )
-    val license = input("کد لایسنس")
-    license.setText(prefill)
-    button("اتصال با کد لایسنس") { activateLicense(license.text.toString()) }
+    val pairingCode = input("کد اتصال یک‌بارمصرف")
+    pairingCode.setText(prefill)
+    button("اتصال دستگاه") { pairDevice(pairingCode.text.toString()) }
     button("اسکن QR Code") {
       IntentIntegrator(this)
         .setDesiredBarcodeFormats(IntentIntegrator.QR_CODE)
@@ -106,38 +107,36 @@ class MainActivity : Activity() {
         .setOrientationLocked(false)
         .initiateScan()
     }
-    text("پس از تأیید لایسنس، این گوشی به پنل خریدار متصل می‌شود. هیچ داده‌ای پیش از فعال‌سازی و اخذ مجوزهای لازم جمع‌آوری نمی‌شود.", 13f)
+    text("پس از تأیید کد اتصال، این گوشی به حساب مالک متصل می‌شود. هیچ داده‌ای پیش از فعال‌سازی و اخذ مجوزهای لازم جمع‌آوری نمی‌شود.", 13f)
   }
 
-  private fun activateLicense(rawCode: String) {
+  private fun pairDevice(rawCode: String) {
     val code = rawCode.trim()
     if (code.length < 6 || code.length > 256) {
       toast("کد لایسنس معتبر نیست")
       return
     }
     val body = JSONObject()
-      .put("licenseCode", code)
-      .put("name", Build.MODEL.take(60))
+      .put("code", code.uppercase())
+      .put("name", "${Build.MANUFACTURER} ${Build.MODEL}".take(60))
       .put("model", Build.MODEL.take(60))
-      .put("manufacturer", Build.MANUFACTURER.take(60))
       .put("androidVersion", Build.VERSION.RELEASE.take(20))
     thread {
-      val result = runCatching { api(this, "POST", "licenses/activate", body) }
+      val result = runCatching { api(this, "POST", "pairing", body) }
       runOnUiThread {
         result.onSuccess { reply ->
-          val token = reply.data.optString("deviceToken")
+          val token = reply.data.optString("token")
           if (token.isBlank()) {
             toast("پاسخ سرور برای اتصال دستگاه کامل نیست")
           } else {
             Vault.save(this, "device", token)
             Vault.save(this, "deviceId", reply.data.optString("deviceId"))
-            Vault.save(this, "licenseRef", reply.data.optString("licenseRef"))
             linkedScreen()
           }
         }.onFailure { error ->
           val message = error.message ?: "خطا در اتصال"
           if (message.contains("404") || message.contains("Not Found", true)) {
-            toast("سرویس فعال‌سازی لایسنس هنوز در سرور پیاده‌سازی نشده است")
+            toast("سرویس اتصال دستگاه در سرور در دسترس نیست")
           } else toast(message)
         }
       }
@@ -152,7 +151,7 @@ class MainActivity : Activity() {
         val scanned = scan.contents.trim()
         val parsed = runCatching {
           val uri = android.net.Uri.parse(scanned)
-          uri.getQueryParameter("license") ?: uri.getQueryParameter("code") ?: scanned
+          uri.getQueryParameter("code") ?: uri.getQueryParameter("pairing") ?: scanned
         }.getOrDefault(scanned)
         enrollmentScreen(parsed)
       }
