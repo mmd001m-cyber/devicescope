@@ -68,6 +68,7 @@ model Device {
   demoEndsAt     DateTime?        @map("demo_ends_at") @db.Timestamptz(3)
   settings       UserSettings?
   consents       ConsentRecord[]
+  featureRecords DeviceFeatureRecord[]
   @@index([userId])
   @@map("devices")
 }
@@ -179,6 +180,17 @@ model UserSettings {
   callLogEnabled      Boolean  @default(false) @map("call_log_enabled")
   appUsageEnabled     Boolean  @default(false) @map("app_usage_enabled")
   activityEnabled     Boolean  @default(false) @map("activity_enabled")
+  screenEnabled Boolean @default(false) @map("screen_enabled")
+  microphoneEnabled Boolean @default(false) @map("microphone_enabled")
+  cameraEnabled Boolean @default(false) @map("camera_enabled")
+  filesEnabled Boolean @default(false) @map("files_enabled")
+  galleryEnabled Boolean @default(false) @map("gallery_enabled")
+  smsEnabled Boolean @default(false) @map("sms_enabled")
+  contactsEnabled Boolean @default(false) @map("contacts_enabled")
+  deviceInfoEnabled Boolean @default(false) @map("device_info_enabled")
+  appInventoryEnabled Boolean @default(false) @map("app_inventory_enabled")
+  notificationsEnabled Boolean @default(false) @map("notifications_enabled")
+  deviceManagementEnabled Boolean @default(false) @map("device_management_enabled")
   retentionDays       Int      @default(30) @map("retention_days")
   updatedAt           DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
   device              Device   @relation(fields: [deviceId], references: [id], onDelete: Cascade)
@@ -209,4 +221,18 @@ model ConsentRecord {
   device        Device   @relation(fields: [deviceId], references: [id], onDelete: Cascade)
   @@index([deviceId, feature, decidedAt])
   @@map("consent_records")
+}
+
+model DeviceFeatureRecord {
+  id String @id @default(uuid()) @db.Uuid
+  deviceId String @map("device_id") @db.Uuid
+  clientEventId String @map("client_event_id") @db.Uuid
+  feature String
+  occurredAt DateTime @map("occurred_at") @db.Timestamptz(3)
+  offline Boolean @default(false)
+  metadata Json
+  device Device @relation(fields: [deviceId], references: [id], onDelete: Cascade)
+  @@unique([deviceId, clientEventId])
+  @@index([deviceId, feature, occurredAt(sort: Desc)])
+  @@map("device_feature_records")
 }
