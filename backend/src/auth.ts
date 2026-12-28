@@ -1,7 +1,7 @@
 import { Inject, Body, CanActivate, ConflictException, Controller, ExecutionContext, ForbiddenException, Get, HttpCode, Injectable, OnModuleDestroy, OnModuleInit, Post, Query, Req, Res, UnauthorizedException, UseGuards } from '@nestjs/common';
 import { Prisma, PrismaClient } from '@prisma/client';
 import type { Request, Response } from 'express';
-import { createCipheriv, createDecipheriv, createHash, createHmac, randomBytes, scrypt, timingSafeEqual } from 'node:crypto';
+import { createCipheriv, createHash, createHmac, randomBytes, scrypt, timingSafeEqual } from 'node:crypto';
 import { credentials, login as loginInput, passwordChange, passwordOnly, recovery, usernameQuery } from './schemas';
 import { audit } from './audit';
 import { parse } from './common';
