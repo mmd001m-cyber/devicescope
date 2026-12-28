@@ -18,19 +18,34 @@ class Reply(val data: JSONObject, val cookie: String?)
 fun Context.prefs() = getSharedPreferences("sf", Context.MODE_PRIVATE)
 
 fun api(c: Context, method: String, path: String, body: JSONObject? = null, cookie: String? = null, bearer: String? = null): Reply {
-  val h = URL(c.prefs().getString("server", "")!!.trimEnd('/') + "/api/v1/" + path).openConnection() as HttpURLConnection
-  h.requestMethod = method
-  h.connectTimeout = 10_000
-  h.readTimeout = 15_000
-  h.setRequestProperty("content-type", "application/json")
-  h.setRequestProperty("x-requested-with", "devicescope")
-  cookie?.let { h.setRequestProperty("cookie", it) }
-  bearer?.let { h.setRequestProperty("authorization", "Bearer $it") }
-  if (body != null) { h.doOutput = true; h.outputStream.use { it.write(body.toString().toByteArray()) } }
-  val ok = h.responseCode < 400
-  val json = JSONObject((if (ok) h.inputStream else h.errorStream).bufferedReader().readText())
-  if (!ok) error(json.optString("message", "HTTP ${h.responseCode}"))
-  return Reply(json.optJSONObject("data") ?: JSONObject(), h.getHeaderField("set-cookie")?.substringBefore(';'))
+  require(path.matches(Regex("^[a-zA-Z0-9_./-]+$")) && !path.startsWith("/") && !path.contains("..")) { "Invalid API path" }
+  val endpoint = URL(c.prefs().getString("server", "")!!.trimEnd('/') + "/api/v1/" + path)
+  val localDebugHost = endpoint.host == "localhost" || endpoint.host == "127.0.0.1" || endpoint.host == "10.0.2.2" ||
+    endpoint.host.startsWith("10.") || endpoint.host.startsWith("192.168.") ||
+    Regex("^172\\.(1[6-9]|2[0-9]|3[0-1])\\.").containsMatchIn(endpoint.host)
+  require(endpoint.protocol == "https" || (BuildConfig.DEBUG && endpoint.protocol == "http" && localDebugHost)) {
+    "HTTPS is required for all non-local connections"
+  }
+  val h = endpoint.openConnection() as HttpURLConnection
+  try {
+    h.instanceFollowRedirects = false
+    h.useCaches = false
+    h.requestMethod = method
+    h.connectTimeout = 10_000
+    h.readTimeout = 15_000
+    h.setRequestProperty("content-type", "application/json")
+    h.setRequestProperty("x-requested-with", "devicescope")
+    cookie?.let { h.setRequestProperty("cookie", it) }
+    bearer?.let { h.setRequestProperty("authorization", "Bearer $it") }
+    if (body != null) { h.doOutput = true; h.outputStream.use { it.write(body.toString().toByteArray(Charsets.UTF_8)) } }
+    val ok = h.responseCode in 200..299
+    val stream = if (ok) h.inputStream else h.errorStream
+    val json = JSONObject(stream?.bufferedReader()?.use { it.readText() } ?: "{}")
+    if (!ok) error(json.optString("message", "HTTP ${h.responseCode}"))
+    return Reply(json.optJSONObject("data") ?: JSONObject(), h.getHeaderField("set-cookie")?.substringBefore(';'))
+  } finally {
+    h.disconnect()
+  }
 }
 
 // Secrets are encrypted with Android Keystore keys. The password is never stored.
