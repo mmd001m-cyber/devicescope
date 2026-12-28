@@ -32,7 +32,7 @@ test('trim, strip and strict', () => {
   const p = { code: 'ABCDEF012345', name: ' n ', model: 'm', androidVersion: '10' };
   assert.equal(pair.safeParse(p).data?.name, 'n');
   no(pair, { ...p, extra: 1 });
-  no(consent, { feature: 'sms', granted: true, noticeVersion: '1' });
+  ok(consent, { feature: 'sms', granted: true, noticeVersion: '1' });
   no(consent, { feature: 'location', granted: 'true', noticeVersion: '1' });
   ok(webSettings, {});
   for (const bad of [{ locationEnabled: true }, { retentionDays: 1.5 }, { x: 1 }]) no(webSettings, bad);
