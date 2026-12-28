@@ -131,19 +131,16 @@ export class AuthController {
     const wrong = new UnauthorizedException('Wrong username or recovery words');
     if (!(await matches(words, user?.recoveryHash)) || !user) throw wrong;
     let next = recoveryWords();
+    // Preflight reduces collision retries; the unique database index remains authoritative under races.
+    for (let attempt = 0; attempt < 5; attempt++) {
+      const fingerprint = recoveryFingerprint(next);
+      if (!(await this.db.user.findUnique({ where: { recoveryFingerprint: fingerprint }, select: { id: true } }))) break;
+      next = recoveryWords();
+    }
     const data = { passwordHash: await hash(newPassword), recoveryHash: await hash(next.join(' ')), recoveryFingerprint: recoveryFingerprint(next) };
     await this.db.$transaction(async (tx) => {
       // Matching the old hash makes the words single use, even for concurrent requests.
-      let count = 0;
-      for (let attempt = 0; attempt < 5 && !count; attempt++) {
-        if (attempt) { next = recoveryWords(); data.recoveryHash = await hash(next.join(' ')); data.recoveryFingerprint = recoveryFingerprint(next); }
-        try {
-          ({ count } = await tx.user.updateMany({ where: { id: user.id, recoveryHash: user.recoveryHash }, data }));
-        } catch (e) {
-          if (e instanceof Prisma.PrismaClientKnownRequestError && e.code === 'P2002' && String(e.meta?.target ?? '').includes('recovery_fingerprint')) continue;
-          throw e;
-        }
-      }
+      const { count } = await tx.user.updateMany({ where: { id: user.id, recoveryHash: user.recoveryHash }, data });
       if (!count) throw wrong;
       await tx.session.updateMany({ where: { userId: user.id, revokedAt: null }, data: { revokedAt: new Date() } });
       await tx.pairingCode.deleteMany({ where: { userId: user.id } });
