@@ -20,6 +20,10 @@ test('partial sync, register race, audit trail, password change, logout-all', as
   try {
     const both = await Promise.all([1, 2].map(() => call('POST', '/auth/register', {}, { username: name, password })));
     assert.deepEqual(both.map((r) => r.status).sort(), [201, 409]);
+    const testUser = await db.user.findUniqueOrThrow({ where: { username: name } });
+    await db.featureEntitlement.create({ data: {
+      userId: testUser.id, feature: 'location', enabled: true, startsAt: new Date(0),
+    } });
     const owner = { cookie: both.find((r) => r.status === 201)!.cookie };
     const login = async (p: string) => call('POST', '/auth/login', {}, { username: name, password: p });
     const other = { cookie: (await login(password)).cookie };
