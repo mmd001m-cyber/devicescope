@@ -52,14 +52,27 @@ class MainActivity : Activity() {
   }
 
   private fun loginScreen() {
-    screen("ورود / ساخت حساب")
+    screen("Safe Fam | ورود یا ساخت حساب")
     val server = input("آدرس سرور، مثل http://192.168.1.10:4000", prefs().getString("server", "")!!)
     val user = input("نام کاربری انگلیسی")
-    val pass = input("رمز عبور (حداقل ۱۲ نویسه)", secret = true)
-    text("دقت کنید: نام کاربری بعداً قابل تغییر نیست.")
+    val pass = input("رمز عبور (حداقل ۸ نویسه)", secret = true)
+    val passAgain = input("تکرار رمز عبور برای ساخت حساب", secret = true)
+    text("نام کاربری: حداقل ۴ و حداکثر ۳۰ نویسه؛ با حرف انگلیسی شروع شود. فقط حروف انگلیسی، عدد، نقطه و زیرخط مجاز است. نام کاربری بعداً قابل تغییر نیست.")
+    text("برای امنیت بیشتر، رمز طولانی‌تر از حداقل ۸ نویسه و ترکیبی انتخاب کنید.")
     fun send(path: String) {
+      val username = user.text.toString().trim()
+      val password = pass.text.toString()
+      if (!Regex("^[a-zA-Z][a-zA-Z0-9_.]{3,29}$").matches(username)) {
+        toast("نام کاربری باید ۴ تا ۳۰ نویسه و با حرف انگلیسی شروع شود")
+        return
+      }
+      if (password.length < 8) { toast("رمز عبور باید حداقل ۸ نویسه باشد"); return }
+      if (path == "auth/register" && password != passAgain.text.toString()) {
+        toast("رمز عبور و تکرار آن یکسان نیستند")
+        return
+      }
       prefs().edit().putString("server", server.text.toString().trim()).apply()
-      val body = JSONObject().put("username", user.text.toString().trim()).put("password", pass.text.toString())
+      val body = JSONObject().put("username", username).put("password", password)
       if (path == "auth/login") body.put("remember", true)
       io({ api(this, "POST", path, body) }) { r ->
         session = r.cookie
@@ -68,8 +81,9 @@ class MainActivity : Activity() {
         val words = r.data.optJSONArray("recoveryWords")
         if (words == null) home() else {
           val list = (0 until words.length()).joinToString("\n") { "${it + 1}. ${words.getString(it)}" }
-          AlertDialog.Builder(this).setTitle("۱۲ کلمه را بنویسید").setMessage(list).setCancelable(false)
-            .setPositiveButton("نوشتم") { _, _ -> home() }.show()
+          AlertDialog.Builder(this).setTitle("کد بازیابی حساب — فقط همین یک‌بار")
+            .setMessage("این ۱۲ واژه، کلید بازیابی حساب شماست. آن‌ها را به همان ترتیب روی کاغذ بنویسید و در جای امن و آفلاین نگه دارید. اگر رمز را فراموش کنید و این واژه‌ها را نداشته باشید، امکان بازیابی حساب وجود ندارد. این کد را برای هیچ‌کس نفرستید.\n\n$list")
+            .setCancelable(false).setPositiveButton("ذخیره کردم") { _, _ -> home() }.show()
         }
       }
     }
@@ -79,7 +93,7 @@ class MainActivity : Activity() {
   }
 
   private fun fingerprint(cipher: Cipher, done: (Cipher) -> Unit) {
-    BiometricPrompt.Builder(this).setTitle("Safe Family").setNegativeButton("انصراف", mainExecutor) { _, _ -> }.build()
+    BiometricPrompt.Builder(this).setTitle("Safe Fam").setNegativeButton("انصراف", mainExecutor) { _, _ -> }.build()
       .authenticate(BiometricPrompt.CryptoObject(cipher), CancellationSignal(), mainExecutor, object : BiometricPrompt.AuthenticationCallback() {
         override fun onAuthenticationSucceeded(r: BiometricPrompt.AuthenticationResult) = done(r.cryptoObject!!.cipher!!)
       })
@@ -91,7 +105,7 @@ class MainActivity : Activity() {
   }
 
   private fun home() {
-    screen("Safe Family")
+    screen("Safe Fam")
     val device = Vault.read(this, "device")
     text("گوشی: ${Build.MANUFACTURER} ${Build.MODEL}، Android ${Build.VERSION.RELEASE}\nوضعیت: ${if (device == null) "متصل نیست" else "متصل به حساب ${prefs().getString("owner", "")}"}")
     button("فهرست قابلیت‌های DeviceScope") {
