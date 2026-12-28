@@ -137,7 +137,8 @@ export class AuthController {
     this.limiter.hit(`recover:${req.ip}`, 100);
     const user = await this.db.user.findUnique({ where: { recoveryFingerprint: suppliedFingerprint } });
     const wrong = new UnauthorizedException('Invalid recovery codes');
-    if (!user || !(await matches(recoverySecret(suppliedCodes), user.recoveryHash))) throw wrong;
+    const validCodes = await matches(recoverySecret(suppliedCodes), user?.recoveryHash);
+    if (!user || !validCodes) throw wrong;
     let next: string[] = [];
     let completed = false;
     // Historical fingerprints are never deleted: even rotated codes can never be reissued.
