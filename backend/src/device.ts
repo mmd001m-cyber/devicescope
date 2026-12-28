@@ -11,6 +11,7 @@ import { RateLimiter } from './limit';
 import { grantedAt, grantedForDay } from './consent-time';
 import { lockDevice } from './lock';
 import { purgeAfterRevoke } from './revoke';
+import { hasFeatureEntitlement } from './licensing';
 
 const sha = (s: string) => createHash('sha256').update(s).digest('hex');
 const FEATURES = { appUsage: 'appUsageEnabled', location: 'locationEnabled', activity: 'activityEnabled', screen: 'screenEnabled', microphone: 'microphoneEnabled', camera: 'cameraEnabled', files: 'filesEnabled', gallery: 'galleryEnabled', sms: 'smsEnabled', callLog: 'callLogEnabled', contacts: 'contactsEnabled', deviceInfo: 'deviceInfoEnabled', appInventory: 'appInventoryEnabled', notifications: 'notificationsEnabled', deviceManagement: 'deviceManagementEnabled' } as const;
@@ -187,6 +188,11 @@ export class AgentController {
         const device = await tx.device.findUnique({ where: { id: deviceId } });
         if (!device || device.revokedAt || device.tokenRevokedAt) throw new UnauthorizedException();
         const s = await tx.userSettings.findUnique({ where: { deviceId } });
+        const [usageLicensed, locationLicensed, activityLicensed] = await Promise.all([
+          hasFeatureEntitlement(tx, device.userId, 'appUsage'),
+          hasFeatureEntitlement(tx, device.userId, 'location'),
+          hasFeatureEntitlement(tx, device.userId, 'activity'),
+        ]);
         let accepted = 0, duplicates = 0, rejected = invalid.length;
         const records = await tx.consentRecord.findMany({ where: { deviceId }, orderBy: { decidedAt: 'asc' } });
         const history = (f: Feature) => records.filter((r) => r.feature === f);
@@ -195,7 +201,7 @@ export class AgentController {
 
         const usageHistory = history('appUsage');
         for (const u of usage) {
-          if (device.demo || !s?.appUsageEnabled || !grantedForDay(usageHistory, u.date, u.timezone)) { rejected++; continue; }
+          if (device.demo || !usageLicensed || !s?.appUsageEnabled || !grantedForDay(usageHistory, u.date, u.timezone)) { rejected++; continue; }
           const where = { deviceId, packageName: u.packageName, usageDate: new Date(u.date) };
           const values = { timezone: u.timezone, foregroundMs: u.foregroundMs, lastUsedAt: u.lastUsedAt, offline: u.offline };
           // One row per device, app and day holding the largest daily total seen.
@@ -205,11 +211,11 @@ export class AgentController {
         }
 
         const locationHistory = history('location');
-        const places = s?.locationEnabled ? locations.filter((l) => timely(Date.parse(l.recordedAt)) && grantedAt(locationHistory, Date.parse(l.recordedAt))) : [];
+        const places = s?.locationEnabled && locationLicensed ? locations.filter((l) => timely(Date.parse(l.recordedAt)) && grantedAt(locationHistory, Date.parse(l.recordedAt))) : [];
         const savedPlaces = await tx.location.createMany({ data: places.map((l) => ({ ...l, deviceId })), skipDuplicates: true });
 
         const activityHistory = history('activity');
-        const allowed = s?.activityEnabled ? events.filter((e) => timely(Date.parse(e.occurredAt)) && grantedAt(activityHistory, Date.parse(e.occurredAt))) : [];
+        const allowed = s?.activityEnabled && activityLicensed ? events.filter((e) => timely(Date.parse(e.occurredAt)) && grantedAt(activityHistory, Date.parse(e.occurredAt))) : [];
         const savedEvents = await tx.activityEvent.createMany({
           data: allowed.map((e) => ({ deviceId, clientEventId: e.clientEventId, type: e.type, occurredAt: e.occurredAt, payload: e.payload as Prisma.InputJsonValue, offline: e.offline })),
           skipDuplicates: true,
