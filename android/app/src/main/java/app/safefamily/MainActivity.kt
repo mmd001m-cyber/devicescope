@@ -49,6 +49,21 @@ class MainActivity : Activity() {
     runOnUiThread { r.onSuccess(done).onFailure { toast(it.message ?: "خطا") } }
   }
 
+  private fun activationScreen() {
+    screen("Safe Fam")
+    text("برای اتصال این گوشی، یکی از روش‌های فعال‌سازی را انتخاب کنید.")
+    button("اسکن QR لایسنس") {
+      toast("اسکن QR پس از اتصال ماژول فعال‌سازی در دسترس قرار می‌گیرد")
+    }
+    button("وارد کردن کد لایسنس") {
+      val field = input("کد لایسنس ۲۵۶ بیتی")
+      button("ادامه") {
+        if (field.text.toString().isBlank()) toast("کد لایسنس را وارد کنید")
+        else toast("سرویس فعال‌سازی لایسنس هنوز در Backend پیاده‌سازی نشده است")
+      }
+    }
+  }
+
   private fun loginScreen() {
     screen("Safe Fam | ورود یا ساخت حساب")
     val server = input("آدرس سرور، مثل http://192.168.1.10:4000", prefs().getString("server", "")!!)
@@ -87,7 +102,6 @@ class MainActivity : Activity() {
     button("ورود") { send("auth/login") }
     button("ساخت حساب") { send("auth/register") }
     button("بازیابی حساب با کد بازیابی") { recoveryScreen() }
-    if (prefs().getBoolean("bio", false)) button("ورود با اثر انگشت") { fingerprintLogin() }
   }
 
   private fun recoveryScreen() {
@@ -170,14 +184,11 @@ class MainActivity : Activity() {
     button("خروج") {
       val old = session
       io({ api(this, "POST", "auth/logout", cookie = old) }) {
-        session = null; prefs().edit().remove("session").putBoolean("bio", false).apply(); loginScreen()
+        session = null; prefs().edit().remove("session").apply(); activationScreen()
       }
     }
   }
 
-
-  private fun biometricAvailable(): Boolean =
-    Build.VERSION.SDK_INT >= 29 && BiometricManager.from(this).canAuthenticate() == BiometricManager.BIOMETRIC_SUCCESS
 
   // Consent is collected one feature at a time. Android's actual runtime/special permission
   // dialog is requested only when the owner starts that feature, never as a blanket grant.
