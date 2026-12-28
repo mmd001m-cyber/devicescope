@@ -21,8 +21,10 @@ test('GUID and datetime', () => {
   no(batch, loc({ latitude: '1' }));
   no(batch, loc({ latitude: NaN }));
 });
-test('username', () => {
+test('username and password policy', () => {
+  assert.equal(credentials.safeParse({ username: 'Abcd', password: 'x'.repeat(8) }).data?.username, 'abcd');
   assert.equal(credentials.safeParse({ username: 'Ali_01.x', password: 'x'.repeat(12) }).data?.username, 'ali_01.x');
+  no(credentials, { username: 'abcd', password: 'x'.repeat(7) });
   for (const username of ['abc', '1abc', 'a b c', 'a@x.com', 'علی‌رضا', 'a'.repeat(31), ' abcd', 'abcd '])
     no(credentials, { username, password: 'x'.repeat(12) });
 });
