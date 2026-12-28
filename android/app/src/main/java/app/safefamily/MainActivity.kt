@@ -52,8 +52,9 @@ class MainActivity : Activity() {
   private fun activationScreen() {
     screen("Safe Fam")
     text("برای اتصال این گوشی، یکی از روش‌های فعال‌سازی را انتخاب کنید.")
+    button("ورود به حساب پنل / ساخت حساب") { loginScreen() }
     button("اسکن QR لایسنس") {
-      toast("اسکن QR پس از اتصال ماژول فعال‌سازی در دسترس قرار می‌گیرد")
+      toast("اسکن QR پس از اتصال سرویس فعال‌سازی در دسترس قرار می‌گیرد")
     }
     button("وارد کردن کد لایسنس") {
       val field = input("کد لایسنس ۲۵۶ بیتی")
