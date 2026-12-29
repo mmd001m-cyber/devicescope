@@ -12,7 +12,7 @@ interface Env {
     get(id: unknown): { fetch(request: Request): Promise<Response> };
   };
 }
-type User = { id: string; username: string; salt: string; passwordHash: string; demoUsedAt?: number };
+type User = { id: string; username: string; salt: string; passwordHash: string; recoveryHashes?: string[]; demoUsedAt?: number };
 type Session = { userId: string; expiresAt: number };
 type PairCode = { userId: string; demo: boolean; expiresAt: number };
 type Consent = { granted: boolean; decidedAt: number; noticeVersion: string };
@@ -103,12 +103,13 @@ export class SafeFamState {
         if (!validPassword(b.password)) throw new HttpError(400, "Password must be 12-128 characters.");
         if (db.users[username]) throw new HttpError(409, "Username is taken");
         const salt = crypto.getRandomValues(new Uint8Array(16));
-        const user: User = { id: crypto.randomUUID(), username, salt: b64(salt), passwordHash: await passwordHash(b.password as string, salt) };
+        const recoveryCodes = [randomHex(32), randomHex(32)];
+        const user: User = { id: crypto.randomUUID(), username, salt: b64(salt), passwordHash: await passwordHash(b.password as string, salt), recoveryHashes: await Promise.all(recoveryCodes.map(digest)) };
         db.users[username] = user;
         const token = randomHex(32), ttl = 7 * 86400000;
         db.sessions[await digest(token)] = { userId: user.id, expiresAt: Date.now() + ttl };
         await this.state.storage.put("state", db);
-        return response({ username }, 201, { "set-cookie": `ds_session=${token}; HttpOnly; Secure; SameSite=Strict; Path=/api/v1; Max-Age=604800` });
+        return response({ username, recoveryCodes }, 201, { "set-cookie": `ds_session=${token}; HttpOnly; Secure; SameSite=Strict; Path=/api/v1; Max-Age=604800` });
       }
       if (request.method === "POST" && path === "auth/login") {
         hit(db, "login:" + ip, 20, 15 * 60 * 1000);
@@ -122,6 +123,30 @@ export class SafeFamState {
         db.sessions[await digest(token)] = { userId: user.id, expiresAt: Date.now() + ttl };
         await this.state.storage.put("state", db);
         return response({ username }, 200, { "set-cookie": `ds_session=${token}; HttpOnly; Secure; SameSite=Strict; Path=/api/v1; Max-Age=${Math.floor(ttl / 1000)}` });
+      }
+      if (request.method === "GET" && path === "auth/me") {
+        const user = await this.sessionUser(request, db);
+        await this.state.storage.put("state", db);
+        return response({ username: user.username });
+      }
+      if (request.method === "POST" && path === "auth/recover") {
+        hit(db, "recover:" + ip, 10, 15 * 60 * 1000);
+        const b = await body(request), username = typeof b.username === "string" ? b.username.toLowerCase() : "";
+        if (!validUsername(username) || typeof b.recoveryCode !== "string" || !/^[a-f0-9]{64}$/i.test(b.recoveryCode) || !validPassword(b.newPassword))
+          throw new HttpError(400, "Invalid recovery details");
+        const user = db.users[username], codeHash = await digest(b.recoveryCode.toLowerCase());
+        const index = user?.recoveryHashes?.indexOf(codeHash) ?? -1;
+        if (!user || index < 0) throw new HttpError(401, "Wrong username or recovery code");
+        const salt = crypto.getRandomValues(new Uint8Array(16));
+        const recoveryCodes = [randomHex(32), randomHex(32)];
+        user.salt = b64(salt);
+        user.passwordHash = await passwordHash(b.newPassword as string, salt);
+        user.recoveryHashes = await Promise.all(recoveryCodes.map(digest));
+        for (const [key, session] of Object.entries(db.sessions)) if (session.userId === user.id) delete db.sessions[key];
+        const token = randomHex(32), ttl = 7 * 86400000;
+        db.sessions[await digest(token)] = { userId: user.id, expiresAt: Date.now() + ttl };
+        await this.state.storage.put("state", db);
+        return response({ username, recoveryCodes }, 200, { "set-cookie": `ds_session=${token}; HttpOnly; Secure; SameSite=Strict; Path=/api/v1; Max-Age=604800` });
       }
       if (request.method === "POST" && path === "auth/logout") {
         const token = cookieToken(request); if (token) delete db.sessions[await digest(token)];
