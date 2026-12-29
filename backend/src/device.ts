@@ -85,6 +85,50 @@ export class PairingController {
   }
 }
 
+
+@Controller('devices')
+@UseGuards(AuthGuard)
+export class DeviceListController {
+  constructor(@Inject(PrismaClient) private db: PrismaClient) {}
+
+  // Only the authenticated owner can see devices paired to their account.
+  @Get()
+  async list(@Req() req: Authed) {
+    const devices = await this.db.device.findMany({
+      where: { userId: req.userId },
+      orderBy: { lastSeenAt: 'desc' },
+      select: {
+        id: true, name: true, model: true, androidVersion: true,
+        lastSeenAt: true, lastSyncAt: true, revokedAt: true,
+        tokenRevokedAt: true, demo: true, demoEndsAt: true,
+        settings: true,
+      },
+    });
+    return devices.map((d) => ({
+      ...d,
+      connectionStatus: d.revokedAt || d.tokenRevokedAt ? 'revoked'
+        : d.lastSeenAt && Date.now() - d.lastSeenAt.getTime() < 5 * 60_000 ? 'online'
+        : d.lastSeenAt ? 'offline' : 'never_seen',
+    }));
+  }
+
+  @Get(':id/permissions')
+  async permissions(@Param('id', ParseUUIDPipe) deviceId: string, @Req() req: Authed) {
+    const device = await this.db.device.findFirst({
+      where: { id: deviceId, userId: req.userId },
+      select: { id: true, settings: true, consents: { orderBy: { decidedAt: 'desc' } } },
+    });
+    if (!device) throw new NotFoundException('Device not found');
+    const latest = new Map<string, (typeof device.consents)[number]>();
+    for (const consent of device.consents) if (!latest.has(consent.feature)) latest.set(consent.feature, consent);
+    return {
+      settings: device.settings,
+      permissions: [...latest.values()].map(({ feature, granted, noticeVersion, decidedAt }) =>
+        ({ feature, granted, noticeVersion, decidedAt })),
+    };
+  }
+}
+
 @Controller('devices/:id')
 @UseGuards(AuthGuard)
 export class DeviceSettingsController {
