@@ -68,7 +68,7 @@ async function body(request: Request): Promise<Record<string, unknown>> {
 }
 function validUsername(value: unknown): value is string { return typeof value === "string" && /^[a-z][a-z0-9_.]{3,29}$/.test(value); }
 function validPassword(value: unknown): value is string { return typeof value === "string" && value.length >= 12 && value.length <= 128; }
-function validUuid(value: unknown): value is string { return typeof value === "string" && /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(value); }
+function validUuid(value: unknown): value is string { return typeof value === "string" && /^[0-9a-f]{8}-[0-9a-f]{3[1-8]}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(value); }
 function hit(db: Store, key: string, limit: number, windowMs: number): void {
   const now = Date.now(), recent = (db.rates[key] ?? []).filter(t => now - t < windowMs);
   if (recent.length >= limit) throw new HttpError(429, "Too many requests. Try again later.");
@@ -80,18 +80,6 @@ function prune(db: Store): void {
   for (const [k, p] of Object.entries(db.pairCodes)) if (p.expiresAt <= now) delete db.pairCodes[k];
   for (const [k, times] of Object.entries(db.rates)) { const recent = times.filter(t => now - t < 60 * 60 * 1000); if (recent.length) db.rates[k] = recent; else delete db.rates[k]; }
   for (const d of Object.values(db.devices)) if (d.demoEndsAt && now > d.demoEndsAt + RETENTION_MS && d.records.length) d.records = [];
-}
-async function userManager(env: Env, path: string, payload: Record<string, unknown>): Promise<Record<string, any>> {
-  const result = await env.USER_MANAGER.fetch(new Request("https://user-manager.internal/" + path, {
-    method: "POST",
-    headers: { "content-type": "application/json", "x-user-manager-call": "safefam-internal-v1" },
-    body: JSON.stringify(payload)
-  }));
-  const raw = await result.text();
-  let parsed: any = {};
-  try { parsed = JSON.parse(raw); } catch { throw new HttpError(502, "User management service returned an invalid response"); }
-  if (!result.ok) throw new HttpError(result.status, parsed.message || "User management request failed");
-  return parsed.data ?? parsed;
 }
 async function userManager(env: Env, path: string, payload: Record<string, unknown>): Promise<Record<string, any>> {
   const result = await env.USER_MANAGER.fetch(new Request("https://user-manager.internal/" + path, {
