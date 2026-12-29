@@ -17,8 +17,33 @@ export class DevicesController {
     if (!d) throw new NotFoundException('Device not found');
     return d;
   }
-  @Get() list(@Req() req: Authed) {
-    return this.db.device.findMany({ where: { userId: req.userId, revokedAt: null }, select });
+  @Get() async list(@Req() req: Authed) {
+    const devices = await this.db.device.findMany({
+      where: { userId: req.userId },
+      orderBy: { lastSeenAt: 'desc' },
+      select: { ...select, revokedAt: true, tokenRevokedAt: true },
+    });
+    return devices.map((d) => ({
+      ...d,
+      connectionStatus: d.revokedAt || d.tokenRevokedAt ? 'revoked'
+        : d.lastSeenAt && Date.now() - d.lastSeenAt.getTime() < 5 * 60_000 ? 'online'
+        : d.lastSeenAt ? 'offline' : 'never_seen',
+    }));
+  }
+  @Get(':id/permissions')
+  async permissions(@Param('id', ParseUUIDPipe) id: string, @Req() req: Authed) {
+    const device = await this.db.device.findFirst({
+      where: { id, userId: req.userId },
+      select: { id: true, settings: true, consents: { orderBy: { decidedAt: 'desc' } } },
+    });
+    if (!device) throw new NotFoundException('Device not found');
+    const latest = new Map<string, (typeof device.consents)[number]>();
+    for (const consent of device.consents) if (!latest.has(consent.feature)) latest.set(consent.feature, consent);
+    return {
+      settings: device.settings,
+      permissions: [...latest.values()].map(({ feature, granted, noticeVersion, decidedAt }) =>
+        ({ feature, granted, noticeVersion, decidedAt })),
+    };
   }
   @Get(':id') one(@Param('id', ParseUUIDPipe) id: string, @Req() req: Authed) {
     return this.own(id, req.userId);
