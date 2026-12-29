@@ -11,7 +11,8 @@
   },
   "services": [
     { "binding": "USER_MANAGER", "service": "safefam-user-manager" }
-  ],\n  "migrations": [
+  ],
+  "migrations": [
     { "tag": "v1", "new_sqlite_classes": ["SafeFamState"] }
   ]
 }
