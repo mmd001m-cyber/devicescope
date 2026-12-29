@@ -1,0 +1,320 @@
+interface DurableStorage {
+  get<T>(key: string): Promise<T | undefined>;
+  put<T>(key: string, value: T): Promise<void>;
+}
+interface DurableState {
+  storage: DurableStorage;
+  blockConcurrencyWhile<T>(callback: () => Promise<T>): Promise<T>;
+}
+interface Env {
+  STATE: {
+    idFromName(name: string): unknown;
+    get(id: unknown): { fetch(request: Request): Promise<Response> };
+  };
+  USER_MANAGER: { fetch(request: Request): Promise<Response> };
+}
+type User = { id: string; username: string; salt: string; passwordHash: string; demoUsedAt?: number };
+type Session = { userId: string; expiresAt: number };
+type PairCode = { userId: string; demo: boolean; expiresAt: number };
+type Consent = { granted: boolean; decidedAt: number; noticeVersion: string };
+type DeviceRecord = { id: string; userId: string; owner: string; name: string; model: string; androidVersion: string; tokenHash: string; demo: boolean; demoStartedAt?: number; demoEndsAt?: number; consents: Record<string, Consent>; records: Array<Record<string, unknown>>; seenIds: string[]; batches: string[]; lastSeenAt: number; lastSyncAt?: number };
+type Store = { users: Record<string, User>; sessions: Record<string, Session>; pairCodes: Record<string, PairCode>; devices: Record<string, DeviceRecord>; rates: Record<string, number[]> };
+const EMPTY: Store = { users: {}, sessions: {}, pairCodes: {}, devices: {}, rates: {} };
+const encoder = new TextEncoder();
+const JSON_HEADERS = { "content-type": "application/json; charset=utf-8", "cache-control": "no-store", "x-content-type-options": "nosniff" };
+const API_BASE = "/api/v1/";
+const DEMO_MS = 2 * 60 * 1000;
+const UPLOAD_GRACE_MS = 10 * 60 * 1000;
+const RETENTION_MS = 60 * 60 * 1000;
+
+class HttpError extends Error { constructor(public status: number, message: string) { super(message); } }
+function response(data: unknown, status = 200, extra?: HeadersInit): Response {
+  const headers = new Headers(JSON_HEADERS);
+  if (extra) new Headers(extra).forEach((v, k) => headers.set(k, v));
+  return new Response(JSON.stringify({ data }), { status, headers });
+}
+function errorResponse(status: number, message: string): Response {
+  return new Response(JSON.stringify({ message }), { status, headers: JSON_HEADERS });
+}
+function hex(bytes: Uint8Array): string { return Array.from(bytes, b => b.toString(16).padStart(2, "0")).join(""); }
+function randomHex(size: number): string { const b = new Uint8Array(size); crypto.getRandomValues(b); return hex(b); }
+function b64(bytes: Uint8Array): string { let s = ""; for (const b of bytes) s += String.fromCharCode(b); return btoa(s); }
+function fromB64(value: string): Uint8Array { return Uint8Array.from(atob(value), c => c.charCodeAt(0)); }
+async function digest(value: string): Promise<string> { return hex(new Uint8Array(await crypto.subtle.digest("SHA-256", encoder.encode(value)))); }
+async function passwordHash(password: string, salt: Uint8Array): Promise<string> {
+  const key = await crypto.subtle.importKey("raw", encoder.encode(password), "PBKDF2", false, ["deriveBits"]);
+  const bits = await crypto.subtle.deriveBits({ name: "PBKDF2", salt, iterations: 210000, hash: "SHA-256" }, key, 256);
+  return b64(new Uint8Array(bits));
+}
+function constantEqual(a: Uint8Array, b: Uint8Array): boolean {
+  if (a.length !== b.length) return false;
+  let diff = 0; for (let i = 0; i < a.length; i++) diff |= a[i] ^ b[i];
+  return diff === 0;
+}
+function cookieToken(request: Request): string | null {
+  const value = request.headers.get("cookie") ?? "";
+  const pair = value.split(";").map(part => part.trim()).find(part => part.startsWith("ds_session="));
+  const token = pair?.slice("ds_session=".length);
+  return token && /^[a-f0-9]{64}$/.test(token) ? token : null;
+}
+function bearerToken(request: Request): string | null {
+  return request.headers.get("authorization")?.match(/^Bearer ([a-f0-9]{64})$/)?.[1] ?? null;
+}
+async function body(request: Request): Promise<Record<string, unknown>> {
+  const raw = await request.text();
+  if (raw.length > 65536) throw new HttpError(413, "Request body is too large");
+  try { const parsed = JSON.parse(raw || "{}"); if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) throw new Error(); return parsed; }
+  catch { throw new HttpError(400, "Invalid JSON body"); }
+}
+function validUsername(value: unknown): value is string { return typeof value === "string" && /^[a-z][a-z0-9_.]{3,29}$/.test(value); }
+function validPassword(value: unknown): value is string { return typeof value === "string" && value.length >= 12 && value.length <= 128; }
+function validUuid(value: unknown): value is string { return typeof value === "string" && /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(value); }
+function hit(db: Store, key: string, limit: number, windowMs: number): void {
+  const now = Date.now(), recent = (db.rates[key] ?? []).filter(t => now - t < windowMs);
+  if (recent.length >= limit) throw new HttpError(429, "Too many requests. Try again later.");
+  recent.push(now); db.rates[key] = recent;
+}
+function prune(db: Store): void {
+  const now = Date.now();
+  for (const [k, s] of Object.entries(db.sessions)) if (s.expiresAt <= now) delete db.sessions[k];
+  for (const [k, p] of Object.entries(db.pairCodes)) if (p.expiresAt <= now) delete db.pairCodes[k];
+  for (const [k, times] of Object.entries(db.rates)) { const recent = times.filter(t => now - t < 60 * 60 * 1000); if (recent.length) db.rates[k] = recent; else delete db.rates[k]; }
+  for (const d of Object.values(db.devices)) if (d.demoEndsAt && now > d.demoEndsAt + RETENTION_MS && d.records.length) d.records = [];
+}
+async function userManager(env: Env, path: string, payload: Record<string, unknown>): Promise<Record<string, any>> {
+  const result = await env.USER_MANAGER.fetch(new Request("https://user-manager.internal/" + path, {
+    method: "POST",
+    headers: { "content-type": "application/json", "x-user-manager-call": "safefam-internal-v1" },
+    body: JSON.stringify(payload)
+  }));
+  const raw = await result.text();
+  let parsed: any = {};
+  try { parsed = JSON.parse(raw); } catch { throw new HttpError(502, "User management service returned an invalid response"); }
+  if (!result.ok) throw new HttpError(result.status, parsed.message || "User management request failed");
+  const data = parsed.data ?? parsed;
+  if (!data || typeof data !== "object" || Array.isArray(data)) throw new HttpError(502, "User management service returned an invalid payload");
+  if (path === "issue" || path === "rotate") {
+    const codes = data.recoveryCodes;
+    if (!Array.isArray(codes) || codes.length !== 2 || codes.some(code => typeof code !== "string" || !/^[a-f0-9]{64}$/i.test(code)) || codes[0] === codes[1])
+      throw new HttpError(502, "User management service returned invalid recovery credentials");
+  }
+  return data;
+}
+function parseDate(value: unknown): number | null { if (typeof value !== "string") return null; const n = Date.parse(value); return Number.isFinite(n) ? n : null; }
+
+export class SafeFamState {
+  constructor(private state: DurableState, private env: Env) {}
+  fetch(request: Request): Promise<Response> {
+    return this.state.blockConcurrencyWhile(() => this.handle(request));
+  }
+  private async handle(request: Request): Promise<Response> {
+    let db = (await this.state.storage.get<Store>("state")) ?? structuredClone(EMPTY);
+    prune(db);
+    const url = new URL(request.url);
+    const path = url.pathname.startsWith(API_BASE) ? url.pathname.slice(API_BASE.length) : url.pathname;
+    const ip = request.headers.get("x-client-ip") ?? "unknown";
+    try {
+      if (request.method !== "GET" && request.headers.get("x-requested-with") !== "devicescope")
+        throw new HttpError(403, "Request rejected");
+      if (request.method === "POST" && path === "auth/register") {
+        hit(db, "register:" + ip, 10, 60 * 60 * 1000);
+        const b = await body(request), username = typeof b.username === "string" ? b.username.toLowerCase() : b.username;
+        if (!validUsername(username)) throw new HttpError(400, "Username must be 4-30 characters and start with a letter.");
+        if (!validPassword(b.password)) throw new HttpError(400, "Password must be 12-128 characters.");
+        if (db.users[username]) throw new HttpError(409, "Username is taken");
+        const salt = crypto.getRandomValues(new Uint8Array(16));
+        const user: User = { id: crypto.randomUUID(), username, salt: b64(salt), passwordHash: await passwordHash(b.password as string, salt) };
+        const issued = await userManager(this.env, "issue", { accountId: user.id, username });
+        const recoveryCodes = issued.recoveryCodes as string[];
+        db.users[username] = user;
+        const token = randomHex(32), ttl = 7 * 86400000;
+        db.sessions[await digest(token)] = { userId: user.id, expiresAt: Date.now() + ttl };
+        await this.state.storage.put("state", db);
+        return response({ username, recoveryCodes }, 201, { "set-cookie": `ds_session=${token}; HttpOnly; Secure; SameSite=Strict; Path=/api/v1; Max-Age=604800` });
+      }
+      if (request.method === "POST" && path === "auth/login") {
+        hit(db, "login:" + ip, 20, 15 * 60 * 1000);
+        const b = await body(request), username = typeof b.username === "string" ? b.username.toLowerCase() : "";
+        if (!validUsername(username) || !validPassword(b.password)) throw new HttpError(400, "Invalid username or password format");
+        const user = db.users[username];
+        const salt = user ? fromB64(user.salt) : new Uint8Array(16);
+        const actual = await passwordHash(b.password as string, salt);
+        if (!user || !constantEqual(encoder.encode(actual), encoder.encode(user.passwordHash))) throw new HttpError(401, "Wrong username or password");
+        const token = randomHex(32), ttl = b.remember === true ? 30 * 86400000 : 7 * 86400000;
+        db.sessions[await digest(token)] = { userId: user.id, expiresAt: Date.now() + ttl };
+        await this.state.storage.put("state", db);
+        return response({ username }, 200, { "set-cookie": `ds_session=${token}; HttpOnly; Secure; SameSite=Strict; Path=/api/v1; Max-Age=${Math.floor(ttl / 1000)}` });
+      }
+      if (request.method === "GET" && path === "auth/me") {
+        const user = await this.sessionUser(request, db);
+        await this.state.storage.put("state", db);
+        return response({ username: user.username });
+      }
+      if (request.method === "POST" && path === "auth/recover") {
+        hit(db, "recover:" + ip, 10, 15 * 60 * 1000);
+        const b = await body(request), username = typeof b.username === "string" ? b.username.toLowerCase() : "";
+        if (!validUsername(username) || typeof b.recoveryCode !== "string" || !/^[a-f0-9]{64}$/i.test(b.recoveryCode) || !validPassword(b.newPassword))
+          throw new HttpError(400, "Invalid recovery details");
+        const user = db.users[username];
+        if (!user) throw new HttpError(401, "Wrong username or recovery code");
+        const rotated = await userManager(this.env, "rotate", { accountId: user.id, username, recoveryCode: b.recoveryCode });
+        const recoveryCodes = rotated.recoveryCodes as string[];
+        const salt = crypto.getRandomValues(new Uint8Array(16));
+        user.salt = b64(salt);
+        user.passwordHash = await passwordHash(b.newPassword as string, salt);
+        for (const [key, session] of Object.entries(db.sessions)) if (session.userId === user.id) delete db.sessions[key];
+        const token = randomHex(32), ttl = 7 * 86400000;
+        db.sessions[await digest(token)] = { userId: user.id, expiresAt: Date.now() + ttl };
+        await this.state.storage.put("state", db);
+        return response({ username, recoveryCodes }, 200, { "set-cookie": `ds_session=${token}; HttpOnly; Secure; SameSite=Strict; Path=/api/v1; Max-Age=604800` });
+      }
+      if (request.method === "POST" && path === "auth/logout-all") {
+        const user = await this.sessionUser(request, db);
+        for (const [key, session] of Object.entries(db.sessions)) if (session.userId === user.id) delete db.sessions[key];
+        await this.state.storage.put("state", db);
+        return response({ ok: true, sessionsRevoked: true }, 200, { "set-cookie": "ds_session=; HttpOnly; Secure; SameSite=Strict; Path=/api/v1; Max-Age=0" });
+      }
+      if (request.method === "POST" && path === "auth/logout") {
+        const token = cookieToken(request); if (token) delete db.sessions[await digest(token)];
+        await this.state.storage.put("state", db);
+        return response({ ok: true }, 200, { "set-cookie": "ds_session=; HttpOnly; Secure; SameSite=Strict; Path=/api/v1; Max-Age=0" });
+      }
+      if (request.method === "POST" && path === "devices/pairing-code") {
+        const user = await this.sessionUser(request, db);
+        const b = await body(request), demo = b.demo === true;
+        const account = Object.values(db.users).find(u => u.id === user.id)!;
+        if (demo && account.demoUsedAt) throw new HttpError(409, "Demo already used");
+        for (const [k, p] of Object.entries(db.pairCodes)) if (p.userId === user.id) delete db.pairCodes[k];
+        const code = randomHex(6).toUpperCase(), expiresAt = Date.now() + 10 * 60 * 1000;
+        db.pairCodes[await digest(code)] = { userId: user.id, demo, expiresAt };
+        await this.state.storage.put("state", db);
+        return response({ code, expiresAt: new Date(expiresAt).toISOString() });
+      }
+      if (request.method === "POST" && path === "pairing") {
+        hit(db, "pair:" + ip, 10, 60 * 60 * 1000);
+        const b = await body(request);
+        if (typeof b.code !== "string" || !/^[A-F0-9]{12}$/.test(b.code) ||
+            typeof b.name !== "string" || !b.name.trim() || b.name.length > 60 ||
+            typeof b.model !== "string" || !b.model.trim() || b.model.length > 60 ||
+            typeof b.androidVersion !== "string" || !b.androidVersion.trim() || b.androidVersion.length > 20)
+          throw new HttpError(400, "Invalid pairing details");
+        const key = await digest(b.code), pairing = db.pairCodes[key];
+        if (!pairing || pairing.expiresAt <= Date.now()) throw new HttpError(401, "Invalid or expired code");
+        const user = Object.values(db.users).find(u => u.id === pairing.userId);
+        if (!user) throw new HttpError(401, "Invalid pairing owner");
+        if (pairing.demo && user.demoUsedAt) throw new HttpError(409, "Demo already used");
+        delete db.pairCodes[key];
+        if (pairing.demo) user.demoUsedAt = Date.now();
+        const token = randomHex(32), id = crypto.randomUUID();
+        db.devices[id] = { id, userId: user.id, owner: user.username, name: b.name.trim(), model: b.model.trim(), androidVersion: b.androidVersion, tokenHash: await digest(token), demo: pairing.demo, consents: {}, records: [], seenIds: [], batches: [], lastSeenAt: Date.now() };
+        await this.state.storage.put("state", db);
+        return response({ deviceId: id, token, demo: pairing.demo, owner: user.username }, 201);
+      }
+      if (path.startsWith("agent/")) {
+        const token = bearerToken(request); if (!token) throw new HttpError(401, "Device authentication required");
+        const tokenHash = await digest(token), device = Object.values(db.devices).find(d => d.tokenHash === tokenHash);
+        if (!device) throw new HttpError(401, "Invalid device token");
+        hit(db, "device:" + device.id, 120, 60 * 1000);
+        device.lastSeenAt = Date.now();
+        if (request.method === "GET" && path === "agent/settings") {
+          await this.state.storage.put("state", db);
+          return response({ demo: device.demo, demoEndsAt: device.demoEndsAt ? new Date(device.demoEndsAt).toISOString() : null, locationEnabled: device.consents.location?.granted === true, activityEnabled: device.consents.activity?.granted === true });
+        }
+        if (request.method === "POST" && path === "agent/consent") {
+          const b = await body(request);
+          if (!["location", "activity"].includes(String(b.feature)) || typeof b.granted !== "boolean" || typeof b.noticeVersion !== "string" || b.noticeVersion.length > 20)
+            throw new HttpError(400, "Invalid consent record");
+          if (b.granted) {
+            if (!device.demo) throw new HttpError(403, "Demo is not enabled for this device");
+            if (device.demoEndsAt && Date.now() > device.demoEndsAt) throw new HttpError(403, "Demo ended");
+            if (!device.demoStartedAt) { device.demoStartedAt = Date.now(); device.demoEndsAt = device.demoStartedAt + DEMO_MS; }
+          }
+          device.consents[String(b.feature)] = { granted: b.granted, decidedAt: Date.now(), noticeVersion: b.noticeVersion };
+          if (!b.granted && typeof b.decidedAt === "string") {
+            const cutoff = parseDate(b.decidedAt) ?? Date.now();
+            device.records = device.records.filter(r => (r.feature !== b.feature) || Number(r.recordedAt ?? r.occurredAt) < cutoff);
+          }
+          await this.state.storage.put("state", db);
+          return response({ ok: true });
+        }
+        if (request.method === "POST" && path === "agent/sos-test") {
+          const b = await body(request);
+          if (!validUuid(b.clientEventId)) throw new HttpError(400, "Invalid event id");
+          if (!device.demoEndsAt || Date.now() > device.demoEndsAt) throw new HttpError(403, "No active demo");
+          device.records.push({ feature: "activity", type: "sos_test", occurredAt: new Date().toISOString(), clientEventId: b.clientEventId, delivered: false });
+          await this.state.storage.put("state", db);
+          return response({ delivered: false, test: true }, 200);
+        }
+        if (request.method === "POST" && path === "agent/sync") {
+          const b = await body(request);
+          if (!validUuid(b.batchId) || (b.locations !== undefined && !Array.isArray(b.locations)) || (b.events !== undefined && !Array.isArray(b.events)))
+            throw new HttpError(400, "Invalid sync batch");
+          const locations = (b.locations ?? []) as Record<string, unknown>[];
+          const events = (b.events ?? []) as Record<string, unknown>[];
+          if (locations.length > 200 || events.length > 200) throw new HttpError(400, "Sync batch is too large");
+          if (device.batches.includes(b.batchId)) return response({ accepted: 0, duplicates: locations.length + events.length, rejected: 0, invalid: [], replayed: true });
+          const start = device.demoStartedAt ?? 0, end = device.demoEndsAt ?? 0;
+          const uploadOpen = end > 0 && Date.now() <= end + UPLOAD_GRACE_MS;
+          let accepted = 0, rejected = 0, duplicates = 0;
+          const add = (feature: string, row: Record<string, unknown>, timeField: string, kind: string) => {
+            const id = row.clientEventId, at = parseDate(row[timeField]);
+            if (!validUuid(id) || at === null || at < start || at > end || !uploadOpen || device.consents[feature]?.granted !== true) { rejected++; return; }
+            if (device.seenIds.includes(id)) { duplicates++; return; }
+            if (kind === "location") {
+              if (typeof row.latitude !== "number" || row.latitude < -90 || row.latitude > 90 || typeof row.longitude !== "number" || row.longitude < -180 || row.longitude > 180) { rejected++; return; }
+              device.records.push({ feature, type: kind, clientEventId: id, recordedAt: new Date(at).toISOString(), latitude: row.latitude, longitude: row.longitude, accuracyM: typeof row.accuracyM === "number" ? Math.max(0, Math.min(row.accuracyM, 100000)) : null });
+            } else {
+              if (!["screen_on", "screen_off", "boot", "permission_changed"].includes(String(row.type))) { rejected++; return; }
+              device.records.push({ feature, type: String(row.type), clientEventId: id, occurredAt: new Date(at).toISOString(), payload: row.payload && typeof row.payload === "object" ? row.payload : {} });
+            }
+            device.seenIds.push(id); accepted++;
+          };
+          if (uploadOpen) {
+            for (const row of locations) add("location", row, "recordedAt", "location");
+            for (const row of events) add("activity", row, "occurredAt", "event");
+          } else rejected = locations.length + events.length;
+          device.records = device.records.slice(-500); device.seenIds = device.seenIds.slice(-1000);
+          device.batches.push(b.batchId); device.batches = device.batches.slice(-100);
+          device.lastSyncAt = Date.now();
+          await this.state.storage.put("state", db);
+          return response({ accepted, duplicates, rejected, invalid: [], replayed: false });
+        }
+      }
+      throw new HttpError(404, "The requested API route does not exist.");
+    } catch (e) {
+      if (e instanceof HttpError) { await this.state.storage.put("state", db); return errorResponse(e.status, e.message); }
+      return errorResponse(500, "Internal server error");
+    }
+  }
+  private async sessionUser(request: Request, db: Store): Promise<User> {
+    const token = cookieToken(request); if (!token) throw new HttpError(401, "Authentication required");
+    const session = db.sessions[await digest(token)];
+    if (!session || session.expiresAt <= Date.now()) throw new HttpError(401, "Session expired");
+    const user = Object.values(db.users).find(u => u.id === session.userId);
+    if (!user) throw new HttpError(401, "Authentication required");
+    return user;
+  }
+}
+
+export default {
+  async fetch(request: Request, env: Env): Promise<Response> {
+    const url = new URL(request.url);
+    if (request.method === "GET" && url.pathname === API_BASE + "health") {
+      return new Response(JSON.stringify({ ok: true, service: "safefam-staging", version: "0.2.0", timestamp: new Date().toISOString() }), { headers: JSON_HEADERS });
+    }
+    if (request.method === "OPTIONS") {
+      return new Response(null, { status: 204, headers: {
+        "access-control-allow-origin": "*",
+        "access-control-allow-methods": "GET, POST, OPTIONS",
+        "access-control-allow-headers": "content-type, authorization, x-requested-with",
+        "access-control-max-age": "600",
+        "vary": "Origin"
+      }});
+    }
+    const id = env.STATE.idFromName("safefam-global-state-v1");
+    const stub = env.STATE.get(id);
+    const forwarded = new Request(request, { headers: new Headers(request.headers) });
+    forwarded.headers.set("x-client-ip", request.headers.get("cf-connecting-ip") ?? "unknown");
+    return stub.fetch(forwarded);
+  }
+};
