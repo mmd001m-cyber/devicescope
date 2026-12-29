@@ -1,0 +1,15 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "safefam-user-manager",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-12-28",
+  "workers_dev": false,
+  "durable_objects": {
+    "bindings": [
+      { "name": "USERS", "class_name": "UserManagerState" }
+    ]
+  },
+  "migrations": [
+    { "tag": "v1", "new_sqlite_classes": ["UserManagerState"] }
+  ]
+}
