@@ -92,6 +92,18 @@ async function userManager(env: Env, path: string, payload: Record<string, unkno
   if (!result.ok) throw new HttpError(result.status, parsed.message || "User management request failed");
   return parsed.data ?? parsed;
 }
+async function userManager(env: Env, path: string, payload: Record<string, unknown>): Promise<Record<string, any>> {
+  const result = await env.USER_MANAGER.fetch(new Request("https://user-manager.internal/" + path, {
+    method: "POST",
+    headers: { "content-type": "application/json", "x-user-manager-call": "safefam-internal-v1" },
+    body: JSON.stringify(payload)
+  }));
+  const raw = await result.text();
+  let parsed: any = {};
+  try { parsed = JSON.parse(raw); } catch { throw new HttpError(502, "User management service returned an invalid response"); }
+  if (!result.ok) throw new HttpError(result.status, parsed.message || "User management request failed");
+  return parsed.data ?? parsed;
+}
 function parseDate(value: unknown): number | null { if (typeof value !== "string") return null; const n = Date.parse(value); return Number.isFinite(n) ? n : null; }
 
 export class SafeFamState {
@@ -115,8 +127,9 @@ export class SafeFamState {
         if (!validPassword(b.password)) throw new HttpError(400, "Password must be 12-128 characters.");
         if (db.users[username]) throw new HttpError(409, "Username is taken");
         const salt = crypto.getRandomValues(new Uint8Array(16));
-        const recoveryCodes = [randomHex(32), randomHex(32)];
-        const user: User = { id: crypto.randomUUID(), username, salt: b64(salt), passwordHash: await passwordHash(b.password as string, salt), recoveryHashes: await Promise.all(recoveryCodes.map(digest)) };
+        const user: User = { id: crypto.randomUUID(), username, salt: b64(salt), passwordHash: await passwordHash(b.password as string, salt) };
+        const issued = await userManager(this.env, "issue", { accountId: user.id, username });
+        const recoveryCodes = issued.recoveryCodes as string[];
         db.users[username] = user;
         const token = randomHex(32), ttl = 7 * 86400000;
         db.sessions[await digest(token)] = { userId: user.id, expiresAt: Date.now() + ttl };
@@ -146,14 +159,13 @@ export class SafeFamState {
         const b = await body(request), username = typeof b.username === "string" ? b.username.toLowerCase() : "";
         if (!validUsername(username) || typeof b.recoveryCode !== "string" || !/^[a-f0-9]{64}$/i.test(b.recoveryCode) || !validPassword(b.newPassword))
           throw new HttpError(400, "Invalid recovery details");
-        const user = db.users[username], codeHash = await digest(b.recoveryCode.toLowerCase());
-        const index = user?.recoveryHashes?.indexOf(codeHash) ?? -1;
-        if (!user || index < 0) throw new HttpError(401, "Wrong username or recovery code");
+        const user = db.users[username];
+        if (!user) throw new HttpError(401, "Wrong username or recovery code");
+        const rotated = await userManager(this.env, "rotate", { accountId: user.id, username, recoveryCode: b.recoveryCode });
+        const recoveryCodes = rotated.recoveryCodes as string[];
         const salt = crypto.getRandomValues(new Uint8Array(16));
-        const recoveryCodes = [randomHex(32), randomHex(32)];
         user.salt = b64(salt);
         user.passwordHash = await passwordHash(b.newPassword as string, salt);
-        user.recoveryHashes = await Promise.all(recoveryCodes.map(digest));
         for (const [key, session] of Object.entries(db.sessions)) if (session.userId === user.id) delete db.sessions[key];
         const token = randomHex(32), ttl = 7 * 86400000;
         db.sessions[await digest(token)] = { userId: user.id, expiresAt: Date.now() + ttl };
