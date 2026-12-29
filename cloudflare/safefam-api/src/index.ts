@@ -108,7 +108,7 @@ async function userManager(env: Env, path: string, payload: Record<string, unkno
 function parseDate(value: unknown): number | null { if (typeof value !== "string") return null; const n = Date.parse(value); return Number.isFinite(n) ? n : null; }
 
 export class SafeFamState {
-  constructor(private state: DurableState) {}
+  constructor(private state: DurableState, private env: Env) {}
   fetch(request: Request): Promise<Response> {
     return this.state.blockConcurrencyWhile(() => this.handle(request));
   }
