@@ -11,6 +11,7 @@ interface Env {
     idFromName(name: string): unknown;
     get(id: unknown): { fetch(request: Request): Promise<Response> };
   };
+  USER_MANAGER: { fetch(request: Request): Promise<Response> };
 }
 type User = { id: string; username: string; salt: string; passwordHash: string; demoUsedAt?: number };
 type Session = { userId: string; expiresAt: number };
