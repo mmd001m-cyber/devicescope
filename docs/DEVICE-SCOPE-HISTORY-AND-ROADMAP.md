@@ -205,11 +205,13 @@ Backend مبتنی بر NestJS/Prisma/PostgreSQL دارای تاریخچه جد�
 | بررسی | وضعیت |
 |---|---|
 | بازبینی کد و مقایسه تغییرات | انجام‌شده |
-| اجرای محلی تست TypeScript | NOT RUN |
-| اجرای GitHub Actions تست جدید | منتظر PR |
+| اجرای تست‌های TypeScript در GitHub Actions | PASS — ۷ تست از ۷ تست (۴ SafeFam API و ۳ User Manager) |
+| اجرای GitHub Actions تست جدید | PASS — run 52639913653، هر دو job موفق |
 | تست مرورگر واقعی ثبت‌نام/ورود/بازیابی/خروج | NOT RUN |
 | تست واقعی چند نشست و logout-all روی staging | NOT RUN |
 | آزمون قطع سرویس بین دو Durable Object در Recovery | NOT RUN |
+| Cloudflare Workers Builds check | FAIL — چک Provider با شکست تمام شد؛ جزئیات علت از GitHub check قابل بازیابی نبود؛ Deploy موفقی تأیید نشده است |
+| CI پایه phase2-verify | PASS — run 52639864138 (Prisma، migration، seed، db verify، typecheck) |
 | Deploy staging/production | انجام نشده و خارج از مجوز |
 | Merge به main | انجام نشده و نیازمند تصمیم جداگانه |
 
@@ -298,7 +300,9 @@ NOT RUN به معنی PASS نیست. نتیجه CI فقط پس از مشاهده
 | ۲۰۲۶-۱۲-۳۰ | افزودن test runner برای دو Worker | 07dd6043db28a43b34e1ae4543b0d6db4605a65f، 31831f44ce7d753b0bc4100273b5b0fe669cb4b0 | NOT RUN |
 | ۲۰۲۶-۱۲-۳۰ | افزودن رابط بازیابی و خروج وب | 224326c45c39d29507b10da4e18e353fb498ff2d، 7a2b3cec56e6042fb8e0e1c44d037bf9f15915f8 | NOT RUN |
 | ۲۰۲۶-۱۲-۳۰ | افزودن تست‌های واحد API و User Manager | c2f18ccaa5b1d4d8f0b7a47512f42ab7f3ff1465، 741cf9da8375842920b4ce93f9bb3c0a1e6f7714 | NOT RUN |
-| ۲۰۲۶-۱۲-۳۰ | افزودن workflow تست PR | e81d4e66e64783be5132918589f33d031822f6c2 | منتظر اجرای GitHub Actions |
+| ۲۰۲۶-۱۲-۳۰ | افزودن workflow تست PR | e81d4e66e64783be5132918589f33d031822f6c2 | PASS — run 52639913653؛ ۷/۷ تست |
+| ۲۰۲۶-۱۲-۳۰ | اجرای CI پایه مخزن | commit PR: 37b4067f1fd46a08e331ef0d01a62c8dd0f6a724 | PASS — run 52639864138 |
+| ۲۰۲۶-۱۲-۳۰ | Cloudflare Workers Builds در PR | commit PR: 37b4067f1fd46a08e331ef0d01a62c8dd0f6a724 | FAIL — علت دقیق از Provider در دسترس نبود؛ نیازمند بررسی جداگانه |
 | ۲۰۲۶-۱۲-۳۰ | ایجاد این تاریخچه و نقشه راه جامع | در commit مستندات ثبت می‌شود | مستندات؛ بدون تست اجرایی |
 
 ## ۱۰. منابع درون مخزن
