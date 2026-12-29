@@ -12,7 +12,7 @@ interface Env {
     get(id: unknown): { fetch(request: Request): Promise<Response> };
   };
 }
-type User = { id: string; username: string; salt: string; passwordHash: string; recoveryHashes?: string[]; demoUsedAt?: number };
+type User = { id: string; username: string; salt: string; passwordHash: string; demoUsedAt?: number };
 type Session = { userId: string; expiresAt: number };
 type PairCode = { userId: string; demo: boolean; expiresAt: number };
 type Consent = { granted: boolean; decidedAt: number; noticeVersion: string };
@@ -79,6 +79,18 @@ function prune(db: Store): void {
   for (const [k, p] of Object.entries(db.pairCodes)) if (p.expiresAt <= now) delete db.pairCodes[k];
   for (const [k, times] of Object.entries(db.rates)) { const recent = times.filter(t => now - t < 60 * 60 * 1000); if (recent.length) db.rates[k] = recent; else delete db.rates[k]; }
   for (const d of Object.values(db.devices)) if (d.demoEndsAt && now > d.demoEndsAt + RETENTION_MS && d.records.length) d.records = [];
+}
+async function userManager(env: Env, path: string, payload: Record<string, unknown>): Promise<Record<string, any>> {
+  const result = await env.USER_MANAGER.fetch(new Request("https://user-manager.internal/" + path, {
+    method: "POST",
+    headers: { "content-type": "application/json", "x-user-manager-call": "safefam-internal-v1" },
+    body: JSON.stringify(payload)
+  }));
+  const raw = await result.text();
+  let parsed: any = {};
+  try { parsed = JSON.parse(raw); } catch { throw new HttpError(502, "User management service returned an invalid response"); }
+  if (!result.ok) throw new HttpError(result.status, parsed.message || "User management request failed");
+  return parsed.data ?? parsed;
 }
 function parseDate(value: unknown): number | null { if (typeof value !== "string") return null; const n = Date.parse(value); return Number.isFinite(n) ? n : null; }
 
