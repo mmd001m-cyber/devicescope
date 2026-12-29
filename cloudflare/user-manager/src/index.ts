@@ -46,7 +46,7 @@ export class UserManagerState {
       if (path === "issue") {
         if (db.accounts[accountId]) throw new HttpError(409, "Recovery credentials already exist");
         const codes = [randomCode(), randomCode()];
-        db.accounts[accountId] = { username: b.username, codes: await Promise.all(codes.map(async code => ({ hash: await hash(code), createdAt: Date.now(), usedAt: null }))) };
+        db.accounts[accountId] = { username: b.username as string, codes: await Promise.all(codes.map(async code => ({ hash: await hash(code), createdAt: Date.now(), usedAt: null }))) };
         db.events.push({ accountId, type: "issued", at: Date.now() });
         await this.state.storage.put("users", db);
         return json({ recoveryCodes: codes }, 201);
