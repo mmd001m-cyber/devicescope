@@ -9,7 +9,9 @@
       { "name": "STATE", "class_name": "SafeFamState" }
     ]
   },
-  "services": [\n    { "binding": "USER_MANAGER", "service": "safefam-user-manager" }\n  ],\n  "migrations": [
+  "services": [
+    { "binding": "USER_MANAGER", "service": "safefam-user-manager" }
+  ],\n  "migrations": [
     { "tag": "v1", "new_sqlite_classes": ["SafeFamState"] }
   ]
 }
