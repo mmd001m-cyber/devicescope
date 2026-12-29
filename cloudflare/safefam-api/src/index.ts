@@ -68,7 +68,7 @@ async function body(request: Request): Promise<Record<string, unknown>> {
 }
 function validUsername(value: unknown): value is string { return typeof value === "string" && /^[a-z][a-z0-9_.]{3,29}$/.test(value); }
 function validPassword(value: unknown): value is string { return typeof value === "string" && value.length >= 12 && value.length <= 128; }
-function validUuid(value: unknown): value is string { return typeof value === "string" && /^[0-9a-f]{8}-[0-9a-f]{3[1-8]}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(value); }
+function validUuid(value: unknown): value is string { return typeof value === "string" && /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(value); }
 function hit(db: Store, key: string, limit: number, windowMs: number): void {
   const now = Date.now(), recent = (db.rates[key] ?? []).filter(t => now - t < windowMs);
   if (recent.length >= limit) throw new HttpError(429, "Too many requests. Try again later.");
