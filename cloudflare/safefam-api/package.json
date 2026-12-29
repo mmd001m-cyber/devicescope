@@ -1,0 +1,13 @@
+{
+  "name": "safefam-cloudflare-worker",
+  "private": true,
+  "version": "0.1.0",
+  "devDependencies": {
+    "wrangler": "^4.0.0",
+    "tsx": "^4.20.6"
+  },
+  "scripts": {
+    "deploy": "wrangler deploy",
+    "test": "tsx --test test/*.test.ts"
+  }
+}
