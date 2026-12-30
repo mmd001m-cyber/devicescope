@@ -39,6 +39,7 @@ test("prepare reserves a code without consuming it; finalize rotates the pair", 
   const next = (await prepared.json() as any).data.recoveryCodes;
   assert.equal(next.length, 2);
   assert.equal(h.storage.value.accounts[accountId].codes.length, 2);
+  assert.equal((await h.call("commit", { ...account, operationId: op1 })).status, 200);
   assert.equal((await h.call("finalize", { ...account, operationId: op1 })).status, 200);
   assert.equal((await h.call("prepare", { ...account, operationId: op2, recoveryCode: codes[0] })).status, 401);
   assert.equal((await h.call("prepare", { ...account, operationId: op1, recoveryCode: codes[0] })).status, 200);
@@ -51,6 +52,7 @@ test("prepare and finalize are idempotent for the same operation id", async () =
   const first = (await h.call("prepare", payload).then(r => r.json()) as any).data.recoveryCodes;
   const second = (await h.call("prepare", payload).then(r => r.json()) as any).data.recoveryCodes;
   assert.deepEqual(second, first);
+  await h.call("commit", { ...account, operationId: op1 });
   await h.call("finalize", { ...account, operationId: op1 });
   const replay = await h.call("finalize", { ...account, operationId: op1 });
   assert.equal(replay.status, 200);
@@ -69,4 +71,38 @@ test("event history remains capped at 5000 entries", async () => {
   assert.equal((await h.call("issue", account)).status, 201);
   assert.equal(h.storage.value.events.length, 5000);
   assert.equal(h.storage.value.events.at(-1).type, "issued");
+});
+
+test("committed recovery remains finalizable after the original reservation TTL", async () => {
+  const h = harness();
+  const issued = await h.call("issue", account);
+  const code = (await issued.json() as any).data.recoveryCodes[0];
+  assert.equal((await h.call("prepare", { ...account, operationId: op1, recoveryCode: code })).status, 200);
+  assert.equal((await h.call("commit", { ...account, operationId: op1 })).status, 200);
+  const originalNow = Date.now;
+  try {
+    Date.now = () => originalNow() + 48 * 60 * 60 * 1000;
+    const replayCommit = await h.call("commit", { ...account, operationId: op1 });
+    assert.equal(replayCommit.status, 200);
+    const finalized = await h.call("finalize", { ...account, operationId: op1 });
+    assert.equal(finalized.status, 200);
+    assert.equal((await finalized.json() as any).data.finalized, true);
+  } finally {
+    Date.now = originalNow;
+  }
+});
+
+test("prepared reservation still expires if it was never committed", async () => {
+  const h = harness();
+  const issued = await h.call("issue", account);
+  const code = (await issued.json() as any).data.recoveryCodes[0];
+  assert.equal((await h.call("prepare", { ...account, operationId: op1, recoveryCode: code })).status, 200);
+  const originalNow = Date.now;
+  try {
+    Date.now = () => originalNow() + 25 * 60 * 60 * 1000;
+    const retry = await h.call("prepare", { ...account, operationId: op1, recoveryCode: code });
+    assert.equal(retry.status, 401);
+  } finally {
+    Date.now = originalNow;
+  }
 });
