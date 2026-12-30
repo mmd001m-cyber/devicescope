@@ -1,3 +1,5 @@
+import { notifySupportChannels, type MessagingEnv } from "./integrations";
+
 interface DurableStorage {
   get<T>(key: string): Promise<T | undefined>;
   put<T>(key: string, value: T): Promise<void>;
@@ -6,7 +8,9 @@ interface DurableState {
   storage: DurableStorage;
   blockConcurrencyWhile<T>(callback: () => Promise<T>): Promise<T>;
 }
-interface Env {
+interface Env extends MessagingEnv {
+  ADMIN_API_TOKEN?: string;
+  LICENSE_SIGNING_SECRET?: string;
   STATE: {
     idFromName(name: string): unknown;
     get(id: unknown): { fetch(request: Request): Promise<Response> };
@@ -19,8 +23,11 @@ type PairCode = { userId: string; demo: boolean; expiresAt: number };
 type Consent = { granted: boolean; decidedAt: number; noticeVersion: string; source: "on_device" };
 type DeviceRecord = { id: string; userId: string; owner: string; name: string; model: string; androidVersion: string; tokenHash: string; demo: boolean; demoStartedAt?: number; demoEndsAt?: number; consents: Record<string, Consent>; records: Array<Record<string, unknown>>; seenIds: string[]; batches: string[]; syncLogs?: Array<{ status: string; accepted: number; rejected: number; startedAt: number; finishedAt: number }>; lastSeenAt: number; lastSyncAt?: number; emergencyMode?: boolean; emergencyRequestedAt?: number; emergencyCommandId?: string; emergencyAcknowledgedAt?: number; revokedAt?: number };
 type RecoveryOperation = { userId: string; username: string; passwordFingerprint: string; recoveryCodeFingerprint: string; recoveryCodes: string[]; status: "finalizing" | "finalized"; createdAt: number };
-type Store = { users: Record<string, User>; sessions: Record<string, Session>; pairCodes: Record<string, PairCode>; devices: Record<string, DeviceRecord>; rates: Record<string, number[]>; recoveryOperations: Record<string, RecoveryOperation> };
-const EMPTY: Store = { users: {}, sessions: {}, pairCodes: {}, devices: {}, rates: {}, recoveryOperations: {} };
+type SupportTicket = { id: string; userId: string; username: string; subject: string; message: string; status: "open" | "answered" | "closed"; createdAt: number; updatedAt: number; reply?: string };
+type Order = { id: string; userId: string; username: string; planId: "starter" | "professional" | "complete"; seats: number; termDays: 30 | 90 | 180 | 365; amountMinor?: number; currency?: string; status: "awaiting_quote" | "awaiting_payment" | "pending_review" | "approved" | "rejected"; paymentReference?: string; createdAt: number; updatedAt: number; licenseId?: string };
+type LicenseRecord = { id: string; orderId: string; userId: string; planId: string; seats: number; termDays: number; issuedAt: number; expiresAt: number; redeemedAt?: number };
+type Store = { users: Record<string, User>; sessions: Record<string, Session>; pairCodes: Record<string, PairCode>; devices: Record<string, DeviceRecord>; rates: Record<string, number[]>; recoveryOperations: Record<string, RecoveryOperation>; supportTickets: Record<string, SupportTicket>; orders: Record<string, Order>; licenses: Record<string, LicenseRecord> };
+const EMPTY: Store = { users: {}, sessions: {}, pairCodes: {}, devices: {}, rates: {}, recoveryOperations: {}, supportTickets: {}, orders: {}, licenses: {} };
 const encoder = new TextEncoder();
 const JSON_HEADERS = { "content-type": "application/json; charset=utf-8", "cache-control": "no-store", "x-content-type-options": "nosniff" };
 const API_BASE = "/api/v1/";
