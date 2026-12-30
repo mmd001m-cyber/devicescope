@@ -1,5 +1,8 @@
 package com.devicescope.agent
+import android.Manifest
 import android.content.Context
+import android.content.pm.PackageManager
+import android.os.Build
 import androidx.work.CoroutineWorker
 import androidx.work.WorkerParameters
 import org.json.JSONArray
@@ -34,6 +37,14 @@ class AgentWorker(context: Context, params: WorkerParameters) : CoroutineWorker(
             }
             val settings = Api.request("agent/settings", token = token)
             if (!settings.optBoolean("activityEnabled", false)) prefs.edit().putBoolean("activity_consent", false).apply()
+            val fineLocation = applicationContext.checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED
+            val coarseLocation = applicationContext.checkSelfPermission(Manifest.permission.ACCESS_COARSE_LOCATION) == PackageManager.PERMISSION_GRANTED
+            val notificationsAllowed = Build.VERSION.SDK_INT < 33 ||
+                applicationContext.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
+            if (prefs.getBoolean("location_consent", false) && (!fineLocation && !coarseLocation || !notificationsAllowed)) {
+                prefs.edit().putBoolean("location_consent", false).putBoolean("location_revoke_pending", true).apply()
+                applicationContext.stopService(android.content.Intent(applicationContext, EmergencyLocationService::class.java))
+            }
             if (!settings.optBoolean("locationEnabled", false)) {
                 prefs.edit().putBoolean("location_consent", false).remove("pending_location_batch").apply()
                 applicationContext.stopService(android.content.Intent(applicationContext, EmergencyLocationService::class.java))
