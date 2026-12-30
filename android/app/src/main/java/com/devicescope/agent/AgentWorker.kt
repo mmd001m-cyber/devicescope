@@ -18,6 +18,13 @@ class AgentWorker(context: Context, params: WorkerParameters) : CoroutineWorker(
                     .put("noticeVersion", "2026-12-30").put("source", "on_device"))
                 prefs.edit().putBoolean("revoke_pending", false).apply()
             }
+            if (prefs.getBoolean("location_revoke_pending", false)) {
+                Api.request("agent/consent", "POST", token, JSONObject()
+                    .put("feature", "location").put("granted", false)
+                    .put("noticeVersion", "2026-12-30").put("source", "on_device"))
+                prefs.edit().putBoolean("location_revoke_pending", false).apply()
+                prefs.edit().remove("pending_emergency_location").apply()
+            }
             if (prefs.getBoolean("unpair_pending", false)) {
                 Api.request("agent/unpair", "POST", token, JSONObject())
                 SecureStore.clear(applicationContext)
@@ -25,10 +32,14 @@ class AgentWorker(context: Context, params: WorkerParameters) : CoroutineWorker(
                 androidx.work.WorkManager.getInstance(applicationContext).cancelUniqueWork("devicescope-agent")
                 return Result.success()
             }
+            pollCommands(token)
             val settings = Api.request("agent/settings", token = token)
             if (!settings.optBoolean("activityEnabled", false)) prefs.edit().putBoolean("activity_consent", false).apply()
+            if (!settings.optBoolean("locationEnabled", false)) {
+                prefs.edit().putBoolean("location_consent", false).remove("pending_emergency_location").apply()
+            }
             if (!settings.optBoolean("emergencyMode", false)) {
-                prefs.edit().putBoolean("emergency_received", false).remove("emergency_received_at").apply()
+                prefs.edit().putBoolean("emergency_received", false).remove("emergency_received_at").remove("pending_emergency_location").apply()
             }
             if (prefs.getBoolean("activity_consent", false) && !UsageAccess.granted(applicationContext)) {
                 Api.request("agent/consent", "POST", token, JSONObject()
@@ -36,8 +47,19 @@ class AgentWorker(context: Context, params: WorkerParameters) : CoroutineWorker(
                     .put("noticeVersion", "2026-12-30").put("source", "on_device"))
                 prefs.edit().putBoolean("activity_consent", false).apply()
             }
-            pollCommands(token)
+            if (prefs.getBoolean("location_consent", false) && !LocationAccess.granted(applicationContext)) {
+                Api.request("agent/consent", "POST", token, JSONObject()
+                    .put("feature", "location").put("granted", false)
+                    .put("noticeVersion", "2026-12-30").put("source", "on_device"))
+                prefs.edit().putBoolean("location_consent", false).remove("pending_emergency_location").apply()
+            }
             if (prefs.getBoolean("activity_consent", false) && UsageAccess.granted(applicationContext)) syncUsage(token, prefs)
+            if (settings.optBoolean("emergencyMode", false) &&
+                settings.optBoolean("locationEnabled", false) &&
+                prefs.getBoolean("location_consent", false) &&
+                LocationAccess.granted(applicationContext)) {
+                syncEmergencyLocation(token, prefs)
+            }
             Result.success()
         } catch (_: Exception) { Result.retry() }
     }
@@ -51,10 +73,31 @@ class AgentWorker(context: Context, params: WorkerParameters) : CoroutineWorker(
                 applicationContext.getSharedPreferences("agent", Context.MODE_PRIVATE).edit()
                     .putBoolean("emergency_received", true)
                     .putString("emergency_received_at", command.optString("createdAt")).apply()
-                // Receipt acknowledgement is not proof of an on-device location action.
+                // Receipt acknowledgement is not proof of location acquisition or delivery.
                 Api.request("agent/commands/ack", "POST", token, JSONObject().put("commandId", command.getString("id")))
             }
         }
+    }
+
+    private suspend fun syncEmergencyLocation(token: String, prefs: android.content.SharedPreferences) {
+        val pending = prefs.getString("pending_emergency_location", null)?.let { runCatching { JSONObject(it) }.getOrNull() }
+        val batch = pending ?: run {
+            val location = LocationAccess.currentLocation(applicationContext) ?: return
+            val now = System.currentTimeMillis()
+            if (location.time < now - 20 * 60 * 1000L || location.time > now + 2 * 60 * 1000L) return
+            if (location.hasAccuracy() && location.accuracy > 10000f) return
+            val rows = JSONArray().put(JSONObject()
+                .put("clientEventId", UUID.randomUUID().toString())
+                .put("recordedAt", Instant.ofEpochMilli(location.time).toString())
+                .put("latitude", location.latitude)
+                .put("longitude", location.longitude)
+                .put("accuracyM", if (location.hasAccuracy()) location.accuracy.toDouble() else JSONObject.NULL))
+            JSONObject().put("batchId", UUID.randomUUID().toString()).put("locations", rows).also {
+                prefs.edit().putString("pending_emergency_location", it.toString()).apply()
+            }
+        }
+        Api.request("agent/sync", "POST", token, batch)
+        prefs.edit().remove("pending_emergency_location").apply()
     }
 
     private fun syncUsage(token: String, prefs: android.content.SharedPreferences) {
@@ -62,7 +105,6 @@ class AgentWorker(context: Context, params: WorkerParameters) : CoroutineWorker(
         val hourEnd = now / 3600000L * 3600000L
         val hourStart = hourEnd - 3600000L
         if (hourStart <= prefs.getLong("last_usage_hour", 0L)) return
-        // Allow Android's UsageStats service time to settle before finalizing a closed hour.
         if (now - hourEnd < 10 * 60 * 1000L) return
         val pending = prefs.getString("pending_usage_batch", null)?.let { runCatching { JSONObject(it) }.getOrNull() }
         val batch = pending ?: run {
