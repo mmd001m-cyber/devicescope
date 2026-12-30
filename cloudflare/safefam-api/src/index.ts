@@ -44,7 +44,8 @@ function fromB64(value: string): Uint8Array { return Uint8Array.from(atob(value)
 async function digest(value: string): Promise<string> { return hex(new Uint8Array(await crypto.subtle.digest("SHA-256", encoder.encode(value)))); }
 async function passwordHash(password: string, salt: Uint8Array): Promise<string> {
   const key = await crypto.subtle.importKey("raw", encoder.encode(password), "PBKDF2", false, ["deriveBits"]);
-  const bits = await crypto.subtle.deriveBits({ name: "PBKDF2", salt, iterations: 210000, hash: "SHA-256" }, key, 256);
+  // Cloudflare Workers WebCrypto supports at most 100,000 PBKDF2 iterations per deriveBits call.
+  const bits = await crypto.subtle.deriveBits({ name: "PBKDF2", salt, iterations: 100000, hash: "SHA-256" }, key, 256);
   return b64(new Uint8Array(bits));
 }
 function constantEqual(a: Uint8Array, b: Uint8Array): boolean {
