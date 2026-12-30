@@ -129,6 +129,12 @@ jobs:
             const tokenResponse = await tokenPage.goto(process.env.PANEL_PREVIEW_URL + '/token-check.html', { waitUntil: 'domcontentloaded' });
             assert.equal(tokenResponse?.status(), 200, 'Token check page must return HTTP 200');
             assert.ok((await tokenPage.locator('h1').textContent()).includes('بررسی اعتبار توکن دستگاه'));
+            await tokenPage.locator('#token').fill(device.token);
+            await tokenPage.getByRole('button', { name: 'بررسی توکن' }).click();
+            await tokenPage.waitForFunction(() => document.querySelector('#result')?.classList.contains('ok'));
+            const health = await tokenPage.evaluate(async () => { const r = await fetch('/api/v1/health'); return { status: r.status, body: await r.json() }; });
+            assert.equal(health.status, 200, 'User Manager health endpoint must return HTTP 200');
+            assert.equal(health.body.data?.userManager, true, 'User Manager dependency must be healthy');
 
             console.log('PASS: panel load, account registration, recovery codes, pairing, device list, permissions, sync rejection, account recovery and login.');
           } finally {
