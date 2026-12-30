@@ -122,8 +122,15 @@ class MainActivity : Activity() {
                 prefs.edit().putBoolean("location_consent", true).putBoolean("location_revoke_pending", false).apply()
                 runOnUiThread {
                     val intent = Intent(this, EmergencyLocationService::class.java).setAction(EmergencyLocationService.ACTION_START)
-                    ContextCompat.startForegroundService(this, intent)
-                    status.text = "آماده‌باش مکان فعال شد؛ اعلان دائمی نمایش داده می‌شود و مکان فقط در حالت اضطراری ارسال خواهد شد."
+                    try {
+                        ContextCompat.startForegroundService(this, intent)
+                        status.text = "آماده‌باش مکان فعال شد؛ اعلان دائمی نمایش داده می‌شود و مکان فقط در حالت اضطراری ارسال خواهد شد."
+                    } catch (_: Exception) {
+                        prefs.edit().putBoolean("location_consent", false).putBoolean("location_revoke_pending", true).apply()
+                        locationConsent.isChecked = false
+                        scheduleWorker()
+                        status.text = "Android اجازه شروع سرویس در پس‌زمینه را نداد. برنامه را در پیش‌زمینه باز نگه دارید و دوباره تلاش کنید."
+                    }
                     refreshStatus()
                 }
             } catch (e: Exception) {
