@@ -75,7 +75,8 @@ class EmergencyLocationService : Service() {
             disableStandby()
             return START_NOT_STICKY
         }
-        if (!hasLocationPermission() || !getSharedPreferences("agent", MODE_PRIVATE).getBoolean("location_consent", false)) {
+        if (!hasLocationPermission() || !notificationsAllowed() ||
+            !getSharedPreferences("agent", MODE_PRIVATE).getBoolean("location_consent", false)) {
             stopSelf()
             return START_NOT_STICKY
         }
@@ -88,7 +89,7 @@ class EmergencyLocationService : Service() {
         override fun run() {
             if (destroyed) return
             val token = SecureStore.read(this@EmergencyLocationService)
-            if (token == null || !hasLocationPermission() ||
+            if (token == null || !hasLocationPermission() || !notificationsAllowed() ||
                 !getSharedPreferences("agent", MODE_PRIVATE).getBoolean("location_consent", false)) {
                 disableStandby()
                 return
@@ -224,6 +225,10 @@ class EmergencyLocationService : Service() {
         val coarse = checkSelfPermission(Manifest.permission.ACCESS_COARSE_LOCATION) == PackageManager.PERMISSION_GRANTED
         return fine || coarse
     }
+
+    private fun notificationsAllowed(): Boolean =
+        Build.VERSION.SDK_INT < 33 ||
+            checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
 
     private fun promoteToForeground(message: String) {
         val openIntent = PendingIntent.getActivity(
