@@ -1,4 +1,4 @@
-const API_ORIGIN = "https://work-auth-flow-hardening-safefam-staging.14aug1995.workers.dev";
+const API_ORIGIN = "https://safefam-staging.14aug1995.workers.dev";
 
 export default {
   async fetch(request, env) {
