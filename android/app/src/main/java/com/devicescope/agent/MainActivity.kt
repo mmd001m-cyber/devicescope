@@ -52,6 +52,9 @@ class MainActivity : Activity() {
             isChecked = prefs.getBoolean("location_consent", false)
         }
         root.addView(locationConsent)
+        locationConsent.setOnCheckedChangeListener { _, checked ->
+            if (!checked && prefs.getBoolean("location_consent", false)) disableLocationStandby()
+        }
         root.addView(TextView(this).apply {
             text = "برای آماده‌باش اضطراری، سرویس مکان با اعلان دائمی و قابل مشاهده اجرا می‌شود. تا زمانی که مالک حساب حالت اضطراری را فعال نکند، مختصات ارسال نمی‌شود. می‌توانید هر لحظه آماده‌باش را از همین صفحه یا اعلان متوقف کنید."
             textSize = 13f
