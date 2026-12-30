@@ -28,11 +28,13 @@ object UsageAccess {
                 (android.os.Build.VERSION.SDK_INT >= 29 && (event.eventType == UsageEvents.Event.ACTIVITY_PAUSED ||
                     event.eventType == UsageEvents.Event.ACTIVITY_STOPPED))
             if (foreground) {
-                if (activePackage != null && activePackage != packageName) {
-                    totals[activePackage!!] = (totals[activePackage!!] ?: 0L) + (event.timeStamp - activeSince).coerceAtLeast(0L)
+                if (activePackage != packageName) {
+                    if (activePackage != null) {
+                        totals[activePackage!!] = (totals[activePackage!!] ?: 0L) + (event.timeStamp - activeSince).coerceAtLeast(0L)
+                    }
+                    activePackage = packageName
+                    activeSince = event.timeStamp.coerceIn(start, end)
                 }
-                activePackage = packageName
-                activeSince = event.timeStamp.coerceIn(start, end)
             } else if (background && activePackage == packageName) {
                 totals[packageName] = (totals[packageName] ?: 0L) + (event.timeStamp - activeSince).coerceAtLeast(0L)
                 activePackage = null
