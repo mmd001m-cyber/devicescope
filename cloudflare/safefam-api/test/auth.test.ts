@@ -59,7 +59,7 @@ function harness(options: { malformedIssue?: boolean; failFinalizeOnce?: boolean
   } } };
   const worker = new SafeFamState(state as any, env as any);
   const call = (path: string, body?: unknown, cookie?: string) => worker.fetch(new Request("https://unit.test/api/v1/" + path, {
-    method: path === "auth/me" || path === "health" || path === "devices" || path === "agent/commands" || /^devices\/[^/]+\/(permissions|sync-status|emergency-report)$/.test(path) ? "GET" : "POST",
+    method: path === "auth/me" || path === "health" || path === "devices" || path === "agent/commands" || /^devices\/[^/]+\/(permissions|sync-status|emergency-report|usage-report)$/.test(path) ? "GET" : "POST",
     headers: { "x-requested-with": "devicescope", ...(body === undefined ? {} : { "content-type": "application/json" }), ...(cookie?.startsWith("Bearer ") ? { authorization: cookie } : cookie ? { cookie } : {}) },
     ...(body === undefined ? {} : { body: JSON.stringify(body) })
   }));
@@ -218,6 +218,13 @@ test("device consent enables privacy-minimized app usage sync and emergency poll
   }, token);
   assert.equal(sync.status, 200);
   assert.equal((await sync.json() as any).data.accepted, 1);
+
+  const usageReport = await h.call(`devices/${device.deviceId}/usage-report`, undefined, cookie);
+  assert.equal(usageReport.status, 200);
+  const usageData = (await usageReport.json() as any).data;
+  assert.equal(usageData.enabled, true);
+  assert.equal(usageData.apps[0].packageName, "com.example.reader");
+  assert.equal(usageData.apps[0].totalForegroundMs, 120000);
 
   const emergency = await h.call(`devices/${device.deviceId}/emergency`, {}, cookie);
   assert.equal(emergency.status, 200);
