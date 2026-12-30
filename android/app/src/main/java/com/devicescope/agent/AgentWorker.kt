@@ -6,6 +6,7 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.time.Instant
 import java.util.UUID
+import kotlinx.coroutines.withTimeoutOrNull
 
 class AgentWorker(context: Context, params: WorkerParameters) : CoroutineWorker(context, params) {
     override suspend fun doWork(): Result {
@@ -82,7 +83,7 @@ class AgentWorker(context: Context, params: WorkerParameters) : CoroutineWorker(
     private suspend fun syncEmergencyLocation(token: String, prefs: android.content.SharedPreferences) {
         val pending = prefs.getString("pending_emergency_location", null)?.let { runCatching { JSONObject(it) }.getOrNull() }
         val batch = pending ?: run {
-            val location = LocationAccess.currentLocation(applicationContext) ?: return
+            val location = withTimeoutOrNull(25_000) { LocationAccess.currentLocation(applicationContext) } ?: return
             val now = System.currentTimeMillis()
             if (location.time < now - 20 * 60 * 1000L || location.time > now + 2 * 60 * 1000L) return
             if (location.hasAccuracy() && location.accuracy > 10000f) return
