@@ -240,5 +240,19 @@ test("device consent enables privacy-minimized app usage sync and emergency poll
   assert.equal(revoked.status, 200);
   const report = await h.call(`devices/${device.deviceId}/emergency-report`, undefined, cookie);
   assert.equal(report.status, 200);
-  assert.equal((await report.json() as any).data.events.length, 0);
+  assert.equal((await report.json() as any).data.events.length, 1, "previously collected data remains subject to the 30-day retention policy");
+
+  const afterRevocation = await h.call("agent/sync", {
+    batchId: "623e4567-e89b-42d3-a456-426614174000",
+    events: [{
+      clientEventId: "723e4567-e89b-42d3-a456-426614174000",
+      type: "app_usage",
+      packageName: "com.example.reader",
+      foregroundMs: 30000,
+      intervalStartAt: new Date(Date.now() - 60000).toISOString(),
+      intervalEndAt: new Date().toISOString(),
+      occurredAt: new Date().toISOString()
+    }]
+  }, token);
+  assert.equal((await afterRevocation.json() as any).data.rejected, 1, "revoked consent blocks subsequent uploads");
 });
