@@ -18,6 +18,13 @@ class AgentWorker(context: Context, params: WorkerParameters) : CoroutineWorker(
                     .put("noticeVersion", "2026-12-30").put("source", "on_device"))
                 prefs.edit().putBoolean("revoke_pending", false).apply()
             }
+            if (prefs.getBoolean("unpair_pending", false)) {
+                Api.request("agent/unpair", "POST", token, JSONObject())
+                SecureStore.clear(applicationContext)
+                prefs.edit().clear().apply()
+                androidx.work.WorkManager.getInstance(applicationContext).cancelUniqueWork("devicescope-agent")
+                return Result.success()
+            }
             val settings = Api.request("agent/settings", token = token)
             if (!settings.optBoolean("activityEnabled", false)) prefs.edit().putBoolean("activity_consent", false).apply()
             if (prefs.getBoolean("activity_consent", false) && !UsageAccess.granted(applicationContext)) {
