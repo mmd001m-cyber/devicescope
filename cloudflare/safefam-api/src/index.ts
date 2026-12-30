@@ -11,6 +11,7 @@ interface DurableState {
 interface Env extends MessagingEnv {
   ADMIN_API_TOKEN?: string;
   LICENSE_SIGNING_SECRET?: string;
+  REQUIRE_LICENSE_FOR_PAIRING?: string;
   STATE: {
     idFromName(name: string): unknown;
     get(id: unknown): { fetch(request: Request): Promise<Response> };
@@ -21,11 +22,11 @@ type User = { id: string; username: string; salt: string; passwordHash: string; 
 type Session = { userId: string; expiresAt: number };
 type PairCode = { userId: string; demo: boolean; expiresAt: number };
 type Consent = { granted: boolean; decidedAt: number; noticeVersion: string; source: "on_device" };
-type DeviceRecord = { id: string; userId: string; owner: string; name: string; model: string; androidVersion: string; tokenHash: string; demo: boolean; demoStartedAt?: number; demoEndsAt?: number; consents: Record<string, Consent>; records: Array<Record<string, unknown>>; seenIds: string[]; batches: string[]; syncLogs?: Array<{ status: string; accepted: number; rejected: number; startedAt: number; finishedAt: number }>; lastSeenAt: number; lastSyncAt?: number; emergencyMode?: boolean; emergencyRequestedAt?: number; emergencyCommandId?: string; emergencyAcknowledgedAt?: number; revokedAt?: number };
+type DeviceRecord = { id: string; userId: string; owner: string; name: string; model: string; androidVersion: string; tokenHash: string; demo: boolean; licenseId?: string; demoStartedAt?: number; demoEndsAt?: number; consents: Record<string, Consent>; records: Array<Record<string, unknown>>; seenIds: string[]; batches: string[]; syncLogs?: Array<{ status: string; accepted: number; rejected: number; startedAt: number; finishedAt: number }>; lastSeenAt: number; lastSyncAt?: number; emergencyMode?: boolean; emergencyRequestedAt?: number; emergencyCommandId?: string; emergencyAcknowledgedAt?: number; revokedAt?: number };
 type RecoveryOperation = { userId: string; username: string; passwordFingerprint: string; recoveryCodeFingerprint: string; recoveryCodes: string[]; status: "finalizing" | "finalized"; createdAt: number };
 type SupportTicket = { id: string; userId: string; username: string; subject: string; message: string; status: "open" | "answered" | "closed"; createdAt: number; updatedAt: number; reply?: string };
 type Order = { id: string; userId: string; username: string; planId: "starter" | "professional" | "complete"; seats: number; termDays: 30 | 90 | 180 | 365; amountMinor?: number; currency?: string; status: "awaiting_quote" | "awaiting_payment" | "pending_review" | "approved" | "rejected"; paymentReference?: string; createdAt: number; updatedAt: number; licenseId?: string };
-type LicenseRecord = { id: string; orderId: string; userId: string; planId: string; seats: number; termDays: number; issuedAt: number; expiresAt: number; redeemedAt?: number };
+type LicenseRecord = { id: string; orderId: string; userId: string; planId: string; seats: number; termDays: number; issuedAt: number; expiresAt: number; redeemedAt?: number; redeemedByUserId?: string };
 type Store = { users: Record<string, User>; sessions: Record<string, Session>; pairCodes: Record<string, PairCode>; devices: Record<string, DeviceRecord>; rates: Record<string, number[]>; recoveryOperations: Record<string, RecoveryOperation>; supportTickets: Record<string, SupportTicket>; orders: Record<string, Order>; licenses: Record<string, LicenseRecord> };
 const EMPTY: Store = { users: {}, sessions: {}, pairCodes: {}, devices: {}, rates: {}, recoveryOperations: {}, supportTickets: {}, orders: {}, licenses: {} };
 const encoder = new TextEncoder();
@@ -113,6 +114,15 @@ async function userManager(env: Env, path: string, payload: Record<string, unkno
   return data;
 }
 function parseDate(value: unknown): number | null { if (typeof value !== "string") return null; const n = Date.parse(value); return Number.isFinite(n) ? n : null; }
+function adminAuthorized(request: Request, env: Env): boolean {
+  const configured = env.ADMIN_API_TOKEN, supplied = request.headers.get("x-admin-token") ?? "";
+  if (!configured || !supplied) return false;
+  return constantEqual(encoder.encode(configured), encoder.encode(supplied));
+}
+async function signLicenseId(id: string, secret: string): Promise<string> {
+  const key = await crypto.subtle.importKey("raw", encoder.encode(secret), { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
+  return hex(new Uint8Array(await crypto.subtle.sign("HMAC", key, encoder.encode(id))));
+}
 
 export class SafeFamState {
   constructor(private state: DurableState, private env: Env) {}
