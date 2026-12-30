@@ -17,7 +17,7 @@ type User = { id: string; username: string; salt: string; passwordHash: string; 
 type Session = { userId: string; expiresAt: number };
 type PairCode = { userId: string; demo: boolean; expiresAt: number };
 type Consent = { granted: boolean; decidedAt: number; noticeVersion: string };
-type DeviceRecord = { id: string; userId: string; owner: string; name: string; model: string; androidVersion: string; tokenHash: string; demo: boolean; demoStartedAt?: number; demoEndsAt?: number; consents: Record<string, Consent>; records: Array<Record<string, unknown>>; seenIds: string[]; batches: string[]; syncLogs?: Array<{ status: string; accepted: number; rejected: number; startedAt: number; finishedAt: number }>; lastSeenAt: number; lastSyncAt?: number };
+type DeviceRecord = { id: string; userId: string; owner: string; name: string; model: string; androidVersion: string; tokenHash: string; demo: boolean; demoStartedAt?: number; demoEndsAt?: number; consents: Record<string, Consent>; records: Array<Record<string, unknown>>; seenIds: string[]; batches: string[]; syncLogs?: Array<{ status: string; accepted: number; rejected: number; startedAt: number; finishedAt: number }>; lastSeenAt: number; lastSyncAt?: number; emergencyMode?: boolean; emergencyRequestedAt?: number };
 type RecoveryOperation = { userId: string; username: string; passwordFingerprint: string; recoveryCodeFingerprint: string; recoveryCodes: string[]; status: "finalizing" | "finalized"; createdAt: number };
 type Store = { users: Record<string, User>; sessions: Record<string, Session>; pairCodes: Record<string, PairCode>; devices: Record<string, DeviceRecord>; rates: Record<string, number[]>; recoveryOperations: Record<string, RecoveryOperation> };
 const EMPTY: Store = { users: {}, sessions: {}, pairCodes: {}, devices: {}, rates: {}, recoveryOperations: {} };
@@ -223,6 +223,26 @@ export class SafeFamState {
         }));
         return response(devices);
       }
+      const emergencyReportMatch = path.match(/^devices\/([^/]+)\/emergency-report$/);
+      if (request.method === "GET" && emergencyReportMatch) {
+        const user = await this.sessionUser(request, db);
+        const device = db.devices[emergencyReportMatch[1]];
+        if (!device || device.userId !== user.id) throw new HttpError(404, "Device not found");
+        const locations = device.records.filter(r => r.feature === "location" && typeof r.latitude === "number").slice(-100);
+        const events = device.records.filter(r => r.feature === "activity").slice(-100);
+        const lastLocation = locations.length ? locations[locations.length - 1] : null;
+        return response({ emergencyMode: device.emergencyMode === true, emergencyRequestedAt: device.emergencyRequestedAt ? new Date(device.emergencyRequestedAt).toISOString() : null, lastSeenAt: new Date(device.lastSeenAt).toISOString(), lastSyncAt: device.lastSyncAt ? new Date(device.lastSyncAt).toISOString() : null, lastLocation, locations, events });
+      }
+      const emergencyMatch = path.match(/^devices\/([^/]+)\/emergency$/);
+      if (request.method === "POST" && emergencyMatch) {
+        const user = await this.sessionUser(request, db);
+        const device = db.devices[emergencyMatch[1]];
+        if (!device || device.userId !== user.id) throw new HttpError(404, "Device not found");
+        device.emergencyMode = true;
+        device.emergencyRequestedAt = Date.now();
+        await this.state.storage.put("state", db);
+        return response({ accepted: true, queuedForDevice: true, requestedAt: new Date(device.emergencyRequestedAt).toISOString(), deviceOnline: Date.now() - device.lastSeenAt <= 5 * 60 * 1000 });
+      }
       const permissionsMatch = path.match(/^devices\/([^/]+)\/permissions$/);
       if (request.method === "GET" && permissionsMatch) {
         const user = await this.sessionUser(request, db);
@@ -285,7 +305,7 @@ export class SafeFamState {
         device.lastSeenAt = Date.now();
         if (request.method === "GET" && path === "agent/settings") {
           await this.state.storage.put("state", db);
-          return response({ demo: device.demo, demoEndsAt: device.demoEndsAt ? new Date(device.demoEndsAt).toISOString() : null, locationEnabled: device.consents.location?.granted === true, activityEnabled: device.consents.activity?.granted === true });
+          return response({ demo: device.demo, demoEndsAt: device.demoEndsAt ? new Date(device.demoEndsAt).toISOString() : null, locationEnabled: device.consents.location?.granted === true, activityEnabled: device.consents.activity?.granted === true, emergencyMode: device.emergencyMode === true, emergencyRequestedAt: device.emergencyRequestedAt ? new Date(device.emergencyRequestedAt).toISOString() : null });
         }
         if (request.method === "POST" && path === "agent/consent") {
           const b = await body(request);
