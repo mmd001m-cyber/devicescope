@@ -18,7 +18,7 @@ function harness(options: { malformedIssue?: boolean; failFinalizeOnce?: boolean
     const payload = await req.json() as any;
     if (path === "health") return new Response(JSON.stringify({ data: { ok: true } }));
     if (path === "issue") {
-      const codes = options.malformedIssue ? ["bad"] : ["a".repeat(64), "b".repeat(64)];
+      const codes = options.malformedIssue ? ["bad"] : ["a".repeat(64)];
       accounts.set(payload.accountId, { username: payload.username, codes });
       return new Response(JSON.stringify({ data: { recoveryCodes: codes } }), { status: 201 });
     }
@@ -34,7 +34,7 @@ function harness(options: { malformedIssue?: boolean; failFinalizeOnce?: boolean
       }
       if (!account.codes.includes(payload.recoveryCode))
         return new Response(JSON.stringify({ message: "Wrong username or recovery code" }), { status: 401 });
-      const codes = ["c".repeat(64), "d".repeat(64)];
+      const codes = ["c".repeat(64)];
       operations.set(payload.operationId, { accountId: payload.accountId, username: payload.username, recoveryCode: payload.recoveryCode, codes, committed: false, finalized: false });
       return new Response(JSON.stringify({ data: { status: "prepared", recoveryCodes: codes } }));
     }
@@ -68,12 +68,12 @@ function harness(options: { malformedIssue?: boolean; failFinalizeOnce?: boolean
 const validUser = { username: "tester_1", password: "correct-horse-battery" };
 const operationId = "123e4567-e89b-42d3-a456-426614174000";
 
-test("registration validates and returns exactly two server recovery codes", async () => {
+test("registration validates and returns exactly one server recovery code", async () => {
   const h = harness();
   const r = await h.call("auth/register", validUser);
   assert.equal(r.status, 201);
   const data = (await r.json() as any).data;
-  assert.equal(data.recoveryCodes.length, 2);
+  assert.equal(data.recoveryCodes.length, 1);
   assert.match(data.recoveryCodes[0], /^[a-f0-9]{64}$/);
   assert.ok(r.headers.get("set-cookie")?.includes("HttpOnly"));
 });
@@ -92,7 +92,7 @@ test("recovery finalizes once, rotates codes, and invalidates prior sessions", a
   const recovered = await h.call("auth/recover", recovery);
   assert.equal(recovered.status, 200);
   const data = (await recovered.json() as any).data;
-  assert.equal(data.recoveryCodes.length, 2);
+  assert.equal(data.recoveryCodes.length, 1);
   assert.equal((await h.call("auth/me", undefined, oldCookie)).status, 401);
   assert.equal((await h.call("auth/login", { username: validUser.username, password: "a-new-correct-password" })).status, 200);
   const replay = await h.call("auth/recover", recovery);
@@ -107,7 +107,7 @@ test("recovery can resume after a transient finalize failure using the same oper
   assert.equal((await h.call("auth/recover", recovery)).status, 503);
   const retry = await h.call("auth/recover", recovery);
   assert.equal(retry.status, 200);
-  assert.equal((await retry.json() as any).data.recoveryCodes.length, 2);
+  assert.equal((await retry.json() as any).data.recoveryCodes.length, 1);
 });
 
 test("logout-all revokes every session for the authenticated account", async () => {
