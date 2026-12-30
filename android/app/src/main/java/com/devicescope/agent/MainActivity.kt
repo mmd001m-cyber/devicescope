@@ -3,6 +3,7 @@ package com.devicescope.agent
 import android.Manifest
 import android.app.Activity
 import android.content.Intent
+import android.os.Build
 import android.os.Bundle
 import android.provider.Settings
 import android.widget.Button
@@ -176,6 +177,11 @@ class MainActivity : Activity() {
             return
         }
         if (!LocationAccess.granted(this)) { requestLocationPermissions(); return }
+        if (Build.VERSION.SDK_INT >= 33 && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != android.content.pm.PackageManager.PERMISSION_GRANTED) {
+            status.text = "برای نمایش شفاف آماده‌باش، مجوز اعلان را نیز در Android اعطا کنید."
+            requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), NOTIFICATION_PERMISSION_REQUEST)
+            return
+        }
         prefs.edit().putBoolean("location_standby", true).apply()
         try {
             LocationTrackingService.start(this)
@@ -203,6 +209,10 @@ class MainActivity : Activity() {
             refreshStatus()
             status.text = if (LocationAccess.granted(this)) "مجوز مکان آماده است؛ رضایت و آماده‌باش را جداگانه فعال کنید."
                 else "مجوز مکان‌یابی اعطا نشد؛ قابلیت اضطراری غیرفعال می‌ماند."
+        } else if (requestCode == NOTIFICATION_PERMISSION_REQUEST) {
+            status.text = if (Build.VERSION.SDK_INT < 33 || checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) == android.content.pm.PackageManager.PERMISSION_GRANTED)
+                "مجوز اعلان آماده است؛ دوباره شروع آماده‌باش را بزنید."
+            else "بدون مجوز اعلان، آماده‌باش شروع نشد."
         }
     }
 
@@ -230,5 +240,6 @@ class MainActivity : Activity() {
 
     companion object {
         private const val LOCATION_PERMISSION_REQUEST = 701
+        private const val NOTIFICATION_PERMISSION_REQUEST = 702
     }
 }
