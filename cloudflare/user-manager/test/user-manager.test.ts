@@ -22,23 +22,23 @@ const account = { accountId, username: "tester_1" };
 const op1 = "123e4567-e89b-42d3-a456-426614174001";
 const op2 = "123e4567-e89b-42d3-a456-426614174002";
 
-test("issue returns two unique 256-bit recovery codes and stores only hashes", async () => {
+test("issue returns one 256-bit recovery code and stores only its hash", async () => {
   const h = harness(); const r = await h.call("issue", account); assert.equal(r.status, 201);
   const codes = (await r.json() as any).data.recoveryCodes;
-  assert.equal(codes.length, 2); assert.notEqual(codes[0], codes[1]);
+  assert.equal(codes.length, 1);
   for (const code of codes) assert.match(code, /^[a-f0-9]{64}$/);
   const stored = h.storage.value.accounts[accountId].codes;
-  assert.equal(stored.length, 2); assert.ok(stored.every((x: any) => x.hash !== codes[0] && x.hash !== codes[1]));
+  assert.equal(stored.length, 1); assert.ok(stored.every((x: any) => x.hash !== codes[0] && x.hash !== codes[1]));
 });
 
-test("prepare reserves a code without consuming it; finalize rotates the pair", async () => {
+test("prepare reserves a code without consuming it; finalize rotates the code", async () => {
   const h = harness(); const issued = await h.call("issue", account);
   const codes = (await issued.json() as any).data.recoveryCodes;
   const prepared = await h.call("prepare", { ...account, operationId: op1, recoveryCode: codes[0] });
   assert.equal(prepared.status, 200);
   const next = (await prepared.json() as any).data.recoveryCodes;
-  assert.equal(next.length, 2);
-  assert.equal(h.storage.value.accounts[accountId].codes.length, 2);
+  assert.equal(next.length, 1);
+  assert.equal(h.storage.value.accounts[accountId].codes.length, 1);
   assert.equal((await h.call("commit", { ...account, operationId: op1 })).status, 200);
   assert.equal((await h.call("finalize", { ...account, operationId: op1 })).status, 200);
   assert.equal((await h.call("prepare", { ...account, operationId: op2, recoveryCode: codes[0] })).status, 401);
@@ -124,7 +124,7 @@ test("service binding entrypoint routes internal requests to the Durable Object"
   });
   const response = await userManagerWorker.fetch(request, env as any);
   assert.equal(response.status, 201);
-  assert.equal((await response.json() as any).data.recoveryCodes.length, 2);
+  assert.equal((await response.json() as any).data.recoveryCodes.length, 1);
 });
 
 test("internal health probe returns a successful service response", async () => {
