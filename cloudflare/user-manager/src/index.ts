@@ -153,6 +153,14 @@ export class UserManagerState {
     }
   }
 }
+interface DurableObjectNamespace {
+  idFromName(name: string): unknown;
+  get(id: unknown): { fetch(request: Request): Promise<Response> };
+}
+interface Env { USERS: DurableObjectNamespace; }
 export default {
-  async fetch(): Promise<Response> { return fail(404, "Not found"); }
+  async fetch(request: Request, env: Env): Promise<Response> {
+    const id = env.USERS.idFromName("safefam-user-manager-global-v1");
+    return env.USERS.get(id).fetch(request);
+  }
 };
