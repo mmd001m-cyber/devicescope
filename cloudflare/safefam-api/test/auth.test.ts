@@ -248,6 +248,9 @@ test("device consent enables privacy-minimized app usage sync and emergency poll
   const report = await h.call(`devices/${device.deviceId}/emergency-report`, undefined, cookie);
   assert.equal(report.status, 200);
   assert.equal((await report.json() as any).data.events.length, 1, "previously collected records remain subject to the 30-day retention policy");
+  const hiddenUsage = await h.call(`devices/${device.deviceId}/usage-report`, undefined, cookie);
+  assert.equal((await hiddenUsage.json() as any).data.enabled, false);
+  assert.deepEqual((await hiddenUsage.json() as any).data.apps, []);
 
   const afterRevocation = await h.call("agent/sync", {
     batchId: "623e4567-e89b-42d3-a456-426614174000",
