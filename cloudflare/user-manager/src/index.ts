@@ -10,7 +10,7 @@ type Credential = { hash: string; createdAt: number; usedAt: number | null };
 type Account = { username: string; codes: Credential[] };
 type RecoveryOperation = {
   accountId: string; username: string; codeHash: string; recoveryCodes: string[];
-  status: "prepared" | "finalized"; createdAt: number; expiresAt: number;
+  status: "prepared" | "committed" | "finalized"; createdAt: number; expiresAt: number;
 };
 type Store = {
   accounts: Record<string, Account>; attempts: Record<string, number[]>;
@@ -20,7 +20,7 @@ type Store = {
 const EMPTY: Store = { accounts: {}, attempts: {}, events: [], operations: {} };
 const HEADERS = { "content-type": "application/json; charset=utf-8", "cache-control": "no-store", "x-content-type-options": "nosniff" };
 const enc = new TextEncoder();
-const PREPARE_TTL_MS = 15 * 60 * 1000;
+const PREPARE_TTL_MS = 24 * 60 * 60 * 1000;
 const OPERATION_RETENTION_MS = 24 * 60 * 60 * 1000;
 class HttpError extends Error { constructor(public status: number, message: string) { super(message); } }
 function randomCode(): string { const b = new Uint8Array(32); crypto.getRandomValues(b); return Array.from(b, x => x.toString(16).padStart(2, "0")).join(""); }
@@ -94,7 +94,7 @@ export class UserManagerState {
           if (existing.accountId !== accountId || existing.username !== b.username || existing.codeHash !== candidate)
             throw new HttpError(409, "Recovery operation does not match the original request");
           if (existing.status === "finalized") return json({ status: "finalized" });
-          return json({ status: "prepared", recoveryCodes: existing.recoveryCodes });
+          return json({ status: existing.status, recoveryCodes: existing.recoveryCodes });
         }
         const reservation = Object.entries(db.operations).find(([, op]) => op.accountId === accountId && op.status === "prepared");
         if (reservation) throw new HttpError(409, "Another recovery operation is already in progress");
@@ -113,17 +113,27 @@ export class UserManagerState {
         await this.state.storage.put("users", db);
         return json({ status: "prepared", recoveryCodes });
       }
+      if (path === "commit") {
+        if (!validOperationId(b.operationId)) throw new HttpError(400, "Invalid recovery operation");
+        const operation = db.operations[b.operationId];
+        if (!operation || operation.accountId !== accountId || operation.username !== b.username)
+          throw new HttpError(404, "Recovery operation not found");
+        if (operation.status === "finalized") return json({ committed: true, replayed: true });
+        if (operation.status === "prepared") {
+          if (operation.expiresAt <= Date.now()) throw new HttpError(409, "Recovery reservation expired before it was committed");
+          operation.status = "committed";
+          operation.expiresAt = Number.MAX_SAFE_INTEGER;
+          await this.state.storage.put("users", db);
+        }
+        return json({ committed: true, replayed: false });
+      }
       if (path === "finalize") {
         if (!validOperationId(b.operationId)) throw new HttpError(400, "Invalid recovery operation");
         const operation = db.operations[b.operationId];
         if (!operation || operation.accountId !== accountId || operation.username !== b.username)
           throw new HttpError(404, "Recovery operation not found");
         if (operation.status === "finalized") return json({ finalized: true, replayed: true });
-        if (operation.expiresAt <= Date.now()) {
-          delete db.operations[b.operationId];
-          await this.state.storage.put("users", db);
-          throw new HttpError(409, "Recovery reservation expired; start a new recovery request");
-        }
+        if (operation.status !== "committed") throw new HttpError(409, "Recovery operation must be committed before finalization");
         const account = db.accounts[accountId];
         if (!account || account.username !== b.username) throw new HttpError(404, "Account not found");
         account.codes = await Promise.all(operation.recoveryCodes.map(async code => ({
