@@ -5,6 +5,10 @@ on:
     branches:
       - work/auth-flow-hardening
 
+concurrency:
+  group: devicescope-preview-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   deploy-staging-user-manager:
     runs-on: ubuntu-latest
