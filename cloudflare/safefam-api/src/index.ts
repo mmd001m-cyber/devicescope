@@ -132,6 +132,9 @@ export class SafeFamState {
   private async handle(request: Request): Promise<Response> {
     let db = { ...structuredClone(EMPTY), ...((await this.state.storage.get<Store>("state")) ?? {}) };
     db.recoveryOperations ??= {};
+    db.supportTickets ??= {};
+    db.orders ??= {};
+    db.licenses ??= {};
     prune(db);
     const url = new URL(request.url);
     const path = url.pathname.startsWith(API_BASE) ? url.pathname.slice(API_BASE.length) : url.pathname;
