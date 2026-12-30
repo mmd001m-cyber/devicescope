@@ -59,8 +59,8 @@ function harness(options: { malformedIssue?: boolean; failFinalizeOnce?: boolean
   } } };
   const worker = new SafeFamState(state as any, env as any);
   const call = (path: string, body?: unknown, cookie?: string) => worker.fetch(new Request("https://unit.test/api/v1/" + path, {
-    method: path === "auth/me" || path === "health" ? "GET" : "POST",
-    headers: { "x-requested-with": "devicescope", ...(body === undefined ? {} : { "content-type": "application/json" }), ...(cookie ? { cookie } : {}) },
+    method: path === "auth/me" || path === "health" || path === "devices" || path.startsWith("devices/") ? "GET" : "POST",
+    headers: { "x-requested-with": "devicescope", ...(body === undefined ? {} : { "content-type": "application/json" }), ...(cookie?.startsWith("Bearer ") ? { authorization: cookie } : cookie ? { cookie } : {}) },
     ...(body === undefined ? {} : { body: JSON.stringify(body) })
   }));
   return { call };
@@ -132,4 +132,54 @@ test("health probe verifies the User Manager service binding", async () => {
   const r = await h.call("health");
   assert.equal(r.status, 200);
   assert.equal((await r.json() as any).data.userManager, true);
+});
+
+
+test("authenticated panel lists owned devices and returns permissions and sync history", async () => {
+  const h = harness();
+  const registered = await h.call("auth/register", validUser);
+  const cookie = registered.headers.get("set-cookie")!.split(";")[0];
+  const pairingCodeResponse = await h.call("devices/pairing-code", {}, cookie);
+  assert.equal(pairingCodeResponse.status, 200);
+  const pairingCode = (await pairingCodeResponse.json() as any).data.code;
+  const paired = await h.call("pairing", {
+    code: pairingCode, name: "Test Android", model: "Pixel Test", androidVersion: "Android 15"
+  });
+  assert.equal(paired.status, 201);
+  const pairedData = (await paired.json() as any).data;
+
+  const listed = await h.call("devices", undefined, cookie);
+  assert.equal(listed.status, 200);
+  const devices = (await listed.json() as any).data;
+  assert.equal(devices.length, 1);
+  assert.equal(devices[0].id, pairedData.deviceId);
+  assert.equal(devices[0].name, "Test Android");
+  assert.equal(devices[0].connectionStatus, "online");
+
+  const permissions = await h.call(`devices/${pairedData.deviceId}/permissions`, undefined, cookie);
+  assert.equal(permissions.status, 200);
+  assert.deepEqual((await permissions.json() as any).data.permissions.map((p: any) => [p.feature, p.granted]), [
+    ["location", false], ["activity", false]
+  ]);
+
+  const batchId = "223e4567-e89b-42d3-a456-426614174000";
+  const eventId = "323e4567-e89b-42d3-a456-426614174000";
+  const synced = await h.call("agent/sync", {
+    batchId, events: [{ clientEventId: eventId, occurredAt: new Date().toISOString(), type: "screen_on" }]
+  }, "Bearer " + pairedData.token);
+  assert.equal(synced.status, 200);
+  assert.equal((await synced.json() as any).data.rejected, 1);
+
+  const syncStatus = await h.call(`devices/${pairedData.deviceId}/sync-status`, undefined, cookie);
+  assert.equal(syncStatus.status, 200);
+  const recent = (await syncStatus.json() as any).data.recent;
+  assert.equal(recent.length, 1);
+  assert.equal(recent[0].status, "rejected");
+  assert.equal(recent[0].rejected, 1);
+
+  const other = await h.call("auth/register", { username: "tester_2", password: "another-correct-password" });
+  const otherCookie = other.headers.get("set-cookie")!.split(";")[0];
+  const isolated = await h.call("devices", undefined, otherCookie);
+  assert.deepEqual((await isolated.json() as any).data, []);
+  assert.equal((await h.call("devices", undefined)).status, 401);
 });
