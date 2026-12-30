@@ -41,7 +41,7 @@ Send `POST /agent/sync` with a unique `batchId` and up to 200 events per batch. 
 }
 ```
 
-The server validates package-name format, duration (0–3,600,000 ms), interval length (at most one hour), timestamp bounds, batch/event IDs, and active activity consent. Use a persistent local queue and stable IDs so retries are idempotent. Upload at most hourly, subject to Android background execution limits.
+The server validates package-name format, duration (0–3,600,000 ms), interval length (at most one hour), timestamp bounds, batch/event IDs, and active activity consent. The authenticated user panel can read aggregated data from `GET /devices/:id/usage-report` (optional ISO-8601 `from` and `to`; defaults to the last seven days; maximum 30-day range). It returns per-package foreground totals and interval counts, not app content. Use a persistent local queue and stable IDs so retries are idempotent. Upload at most hourly, subject to Android background execution limits.
 
 Existing event types `screen_on`, `screen_off`, `boot`, and `permission_changed` remain supported. Location records use the existing `locations` array and require active location consent; do not infer consent from emergency mode.
 
@@ -55,4 +55,4 @@ Existing event types `screen_on`, `screen_off`, `boot`, and `permission_changed`
 
 ## Current implementation boundaries
 
-The SafeFam Worker now accepts consented `app_usage` events and exposes emergency command polling/acknowledgement. This repository branch still does not contain an Android application, UsageStatsManager collector, WorkManager scheduler, on-device consent UI, or a usage-report endpoint for the web panel. Those are separate implementation and device-validation tasks. Staging CI is not a production release.
+The SafeFam Worker now accepts consented `app_usage` events, exposes per-package usage summaries to the user panel, and supports emergency command polling/acknowledgement. This repository branch still does not contain an Android application, UsageStatsManager collector, WorkManager scheduler, or on-device consent UI. Those are separate implementation and device-validation tasks. Staging CI is not a production release.
