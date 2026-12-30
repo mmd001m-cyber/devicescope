@@ -103,4 +103,21 @@ jobs:
           node -e 'const a=JSON.parse(process.argv[1]).data?.recoveryCodes; const b=JSON.parse(process.argv[2]).data?.recoveryCodes; if(!Array.isArray(a)||a.length!==1||JSON.stringify(a)!==JSON.stringify(b)) process.exit(1)' "$recovered" "$replay"
           login=$(curl -fsS -c "$cookie_jar" -X POST "${PREVIEW_URL}/api/v1/auth/login" -H 'content-type: application/json' -H 'x-requested-with: devicescope' --data "{\"username\":\"$username\",\"password\":\"$password\"}")
           node -e 'if(!JSON.parse(process.argv[1]).data?.username) process.exit(1)' "$login"
-          echo "PASS: deployed registration, single-code recovery, replay safety, and login."
+          pairing=$(curl -fsS -b "$cookie_jar" -X POST "${PREVIEW_URL}/api/v1/devices/pairing-code" -H 'content-type: application/json' -H 'x-requested-with: devicescope' --data '{}')
+          code=$(node -e 'process.stdout.write(JSON.parse(process.argv[1]).data.code)' "$pairing")
+          paired=$(curl -fsS -X POST "${PREVIEW_URL}/api/v1/pairing" -H 'content-type: application/json' -H 'x-requested-with: devicescope' --data "{\"code\":\"$code\",\"name\":\"CI device\",\"model\":\"Android staging\",\"androidVersion\":\"15\"}")
+          token=$(node -e 'process.stdout.write(JSON.parse(process.argv[1]).data.token)' "$paired")
+          device=$(node -e 'process.stdout.write(JSON.parse(process.argv[1]).data.deviceId)' "$paired")
+          curl -fsS -X POST "${PREVIEW_URL}/api/v1/agent/consent" -H 'content-type: application/json' -H 'x-requested-with: devicescope' -H "authorization: Bearer $token" --data '{"feature":"location","granted":true,"noticeVersion":"2026-12-30","source":"on_device"}' >/dev/null
+          curl -fsS -b "$cookie_jar" -X POST "${PREVIEW_URL}/api/v1/devices/$device/emergency" -H 'content-type: application/json' -H 'x-requested-with: devicescope' --data '{}' >/dev/null
+          location_batch=$(node -e 'process.stdout.write(JSON.stringify({batchId:require("crypto").randomUUID(),locations:[{clientEventId:require("crypto").randomUUID(),recordedAt:new Date().toISOString(),latitude:52.52,longitude:13.405,accuracyM:20}]}))')
+          accepted=$(curl -fsS -X POST "${PREVIEW_URL}/api/v1/agent/sync" -H 'content-type: application/json' -H 'x-requested-with: devicescope' -H "authorization: Bearer $token" --data "$location_batch")
+          node -e 'if(JSON.parse(process.argv[1]).data?.accepted!==1)process.exit(1)' "$accepted"
+          curl -fsS -b "$cookie_jar" -X POST "${PREVIEW_URL}/api/v1/devices/$device/emergency/stop" -H 'content-type: application/json' -H 'x-requested-with: devicescope' --data '{}' >/dev/null
+          stopped_batch=$(node -e 'process.stdout.write(JSON.stringify({batchId:require("crypto").randomUUID(),locations:[{clientEventId:require("crypto").randomUUID(),recordedAt:new Date().toISOString(),latitude:52.521,longitude:13.406,accuracyM:20}]}))')
+          rejected=$(curl -fsS -X POST "${PREVIEW_URL}/api/v1/agent/sync" -H 'content-type: application/json' -H 'x-requested-with: devicescope' -H "authorization: Bearer $token" --data "$stopped_batch")
+          node -e 'if(JSON.parse(process.argv[1]).data?.rejected!==1)process.exit(1)' "$rejected"
+          order=$(curl -fsS -b "$cookie_jar" -X POST "${PREVIEW_URL}/api/v1/orders" -H 'content-type: application/json' -H 'x-requested-with: devicescope' --data '{"planId":"starter","seats":1,"termDays":30}')
+          ticket=$(curl -fsS -b "$cookie_jar" -X POST "${PREVIEW_URL}/api/v1/support/tickets" -H 'content-type: application/json' -H 'x-requested-with: devicescope' --data '{"subject":"Staging support","message":"Testing the live support ticket workflow."}')
+          node -e 'if(!JSON.parse(process.argv[1]).data?.order?.id||!JSON.parse(process.argv[2]).data?.ticket?.id)process.exit(1)' "$order" "$ticket"
+          echo "PASS: registration, recovery, login, pairing, consented emergency location, stop enforcement, order and support ticket."
