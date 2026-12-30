@@ -21,7 +21,7 @@ Base path: `/api/v1`. All traffic must use HTTPS. Device-authenticated requests 
 - The Android UI must explain what is collected, purpose, frequency, and retention before the user accepts. Do not send `granted: true` until the user has made that choice on the device.
 - For activity reporting, also require the OS Usage Access permission (Android Settings → Usage access). For location, require the applicable Android runtime/background location permissions. API consent does not grant Android OS permissions.
 - If either the in-app consent or the corresponding OS permission is revoked, stop collection and uploads immediately and send `granted: false` when network is available. The API rejects subsequent uploads without active consent.
-- Revoking activity consent immediately stops collection and the current API deletes previously stored activity records for that feature. Other feature records are not affected. The 30-day retention limit is an upper bound while consent remains active.
+- Revoking activity consent immediately stops collection and blocks subsequent uploads. Previously collected records remain available under the 30-day retention policy; provide a separate explicit deletion workflow when users request erasure.
 
 ## Activity reporting
 
