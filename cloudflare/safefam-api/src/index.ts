@@ -16,8 +16,8 @@ interface Env {
 type User = { id: string; username: string; salt: string; passwordHash: string; demoUsedAt?: number };
 type Session = { userId: string; expiresAt: number };
 type PairCode = { userId: string; demo: boolean; expiresAt: number };
-type Consent = { granted: boolean; decidedAt: number; noticeVersion: string };
-type DeviceRecord = { id: string; userId: string; owner: string; name: string; model: string; androidVersion: string; tokenHash: string; demo: boolean; demoStartedAt?: number; demoEndsAt?: number; consents: Record<string, Consent>; records: Array<Record<string, unknown>>; seenIds: string[]; batches: string[]; syncLogs?: Array<{ status: string; accepted: number; rejected: number; startedAt: number; finishedAt: number }>; lastSeenAt: number; lastSyncAt?: number; emergencyMode?: boolean; emergencyRequestedAt?: number };
+type Consent = { granted: boolean; decidedAt: number; noticeVersion: string; source: "on_device" };
+type DeviceRecord = { id: string; userId: string; owner: string; name: string; model: string; androidVersion: string; tokenHash: string; demo: boolean; demoStartedAt?: number; demoEndsAt?: number; consents: Record<string, Consent>; records: Array<Record<string, unknown>>; seenIds: string[]; batches: string[]; syncLogs?: Array<{ status: string; accepted: number; rejected: number; startedAt: number; finishedAt: number }>; lastSeenAt: number; lastSyncAt?: number; emergencyMode?: boolean; emergencyRequestedAt?: number; emergencyCommandId?: string; emergencyAcknowledgedAt?: number };
 type RecoveryOperation = { userId: string; username: string; passwordFingerprint: string; recoveryCodeFingerprint: string; recoveryCodes: string[]; status: "finalizing" | "finalized"; createdAt: number };
 type Store = { users: Record<string, User>; sessions: Record<string, Session>; pairCodes: Record<string, PairCode>; devices: Record<string, DeviceRecord>; rates: Record<string, number[]>; recoveryOperations: Record<string, RecoveryOperation> };
 const EMPTY: Store = { users: {}, sessions: {}, pairCodes: {}, devices: {}, rates: {}, recoveryOperations: {} };
@@ -26,7 +26,7 @@ const JSON_HEADERS = { "content-type": "application/json; charset=utf-8", "cache
 const API_BASE = "/api/v1/";
 const DEMO_MS = 2 * 60 * 1000;
 const UPLOAD_GRACE_MS = 10 * 60 * 1000;
-const RETENTION_MS = 60 * 60 * 1000;
+const RETENTION_MS = 30 * 24 * 60 * 60 * 1000;
 
 class HttpError extends Error { constructor(public status: number, message: string) { super(message); } }
 function response(data: unknown, status = 200, extra?: HeadersInit): Response {
@@ -81,7 +81,9 @@ function prune(db: Store): void {
   for (const [k, s] of Object.entries(db.sessions)) if (s.expiresAt <= now) delete db.sessions[k];
   for (const [k, p] of Object.entries(db.pairCodes)) if (p.expiresAt <= now) delete db.pairCodes[k];
   for (const [k, times] of Object.entries(db.rates)) { const recent = times.filter(t => now - t < 60 * 60 * 1000); if (recent.length) db.rates[k] = recent; else delete db.rates[k]; }
-  for (const d of Object.values(db.devices)) if (d.demoEndsAt && now > d.demoEndsAt + RETENTION_MS && d.records.length) d.records = [];
+  for (const d of Object.values(db.devices)) {
+    d.records = d.records.filter(r => { const at = parseDate(r.recordedAt ?? r.occurredAt); return at !== null && at >= now - RETENTION_MS; });
+  }
   for (const [id, operation] of Object.entries(db.recoveryOperations ?? {})) if (operation.status === "finalized" && operation.createdAt + 24 * 60 * 60 * 1000 <= now) delete db.recoveryOperations[id];
 }
 async function userManager(env: Env, path: string, payload: Record<string, unknown>): Promise<Record<string, any>> {
@@ -231,7 +233,7 @@ export class SafeFamState {
         const locations = device.records.filter(r => r.feature === "location" && typeof r.latitude === "number").slice(-100);
         const events = device.records.filter(r => r.feature === "activity").slice(-100);
         const lastLocation = locations.length ? locations[locations.length - 1] : null;
-        return response({ emergencyMode: device.emergencyMode === true, emergencyRequestedAt: device.emergencyRequestedAt ? new Date(device.emergencyRequestedAt).toISOString() : null, lastSeenAt: new Date(device.lastSeenAt).toISOString(), lastSyncAt: device.lastSyncAt ? new Date(device.lastSyncAt).toISOString() : null, lastLocation, locations, events });
+        return response({ emergencyMode: device.emergencyMode === true, emergencyCommandId: device.emergencyCommandId ?? null, emergencyAcknowledgedAt: device.emergencyAcknowledgedAt ? new Date(device.emergencyAcknowledgedAt).toISOString() : null, emergencyRequestedAt: device.emergencyRequestedAt ? new Date(device.emergencyRequestedAt).toISOString() : null, lastSeenAt: new Date(device.lastSeenAt).toISOString(), lastSyncAt: device.lastSyncAt ? new Date(device.lastSyncAt).toISOString() : null, lastLocation, locations, events });
       }
       const emergencyMatch = path.match(/^devices\/([^/]+)\/emergency$/);
       if (request.method === "POST" && emergencyMatch) {
@@ -240,6 +242,8 @@ export class SafeFamState {
         if (!device || device.userId !== user.id) throw new HttpError(404, "Device not found");
         device.emergencyMode = true;
         device.emergencyRequestedAt = Date.now();
+        device.emergencyCommandId = crypto.randomUUID();
+        delete device.emergencyAcknowledgedAt;
         await this.state.storage.put("state", db);
         return response({ accepted: true, queuedForDevice: true, requestedAt: new Date(device.emergencyRequestedAt).toISOString(), deviceOnline: Date.now() - device.lastSeenAt <= 5 * 60 * 1000 });
       }
@@ -303,23 +307,41 @@ export class SafeFamState {
         if (!device) throw new HttpError(401, "Invalid device token");
         hit(db, "device:" + device.id, 120, 60 * 1000);
         device.lastSeenAt = Date.now();
+        if (request.method === "GET" && path === "agent/commands") {
+          const commands = device.emergencyMode === true && device.emergencyCommandId && !device.emergencyAcknowledgedAt
+            ? [{ id: device.emergencyCommandId, type: "emergency_mode", createdAt: new Date(device.emergencyRequestedAt ?? Date.now()).toISOString(), locationAllowed: device.consents.location?.granted === true }]
+            : [];
+          await this.state.storage.put("state", db);
+          return response({ commands, serverTime: new Date().toISOString() });
+        }
+        if (request.method === "POST" && path === "agent/commands/ack") {
+          const b = await body(request);
+          if (!validUuid(b.commandId) || b.commandId !== device.emergencyCommandId || device.emergencyMode !== true)
+            throw new HttpError(409, "Unknown or inactive command");
+          device.emergencyAcknowledgedAt = Date.now();
+          await this.state.storage.put("state", db);
+          return response({ acknowledged: true, commandId: b.commandId, acknowledgedAt: new Date(device.emergencyAcknowledgedAt).toISOString() });
+        }
         if (request.method === "GET" && path === "agent/settings") {
           await this.state.storage.put("state", db);
           return response({ demo: device.demo, demoEndsAt: device.demoEndsAt ? new Date(device.demoEndsAt).toISOString() : null, locationEnabled: device.consents.location?.granted === true, activityEnabled: device.consents.activity?.granted === true, emergencyMode: device.emergencyMode === true, emergencyRequestedAt: device.emergencyRequestedAt ? new Date(device.emergencyRequestedAt).toISOString() : null });
         }
         if (request.method === "POST" && path === "agent/consent") {
           const b = await body(request);
-          if (!["location", "activity"].includes(String(b.feature)) || typeof b.granted !== "boolean" || typeof b.noticeVersion !== "string" || b.noticeVersion.length > 20)
+          if (!["location", "activity"].includes(String(b.feature)) || typeof b.granted !== "boolean" || typeof b.noticeVersion !== "string" || b.noticeVersion.length > 20 || b.source !== "on_device")
             throw new HttpError(400, "Invalid consent record");
-          if (b.granted) {
-            if (!device.demo) throw new HttpError(403, "Demo is not enabled for this device");
+          if (b.granted && device.demo) {
             if (device.demoEndsAt && Date.now() > device.demoEndsAt) throw new HttpError(403, "Demo ended");
             if (!device.demoStartedAt) { device.demoStartedAt = Date.now(); device.demoEndsAt = device.demoStartedAt + DEMO_MS; }
           }
-          device.consents[String(b.feature)] = { granted: b.granted, decidedAt: Date.now(), noticeVersion: b.noticeVersion };
-          if (!b.granted && typeof b.decidedAt === "string") {
-            const cutoff = parseDate(b.decidedAt) ?? Date.now();
-            device.records = device.records.filter(r => (r.feature !== b.feature) || Number(r.recordedAt ?? r.occurredAt) < cutoff);
+          const decidedAt = Date.now();
+          device.consents[String(b.feature)] = { granted: b.granted, decidedAt, noticeVersion: b.noticeVersion, source: "on_device" };
+          if (!b.granted) {
+            device.records = device.records.filter(r => {
+              if (r.feature !== b.feature) return true;
+              const recorded = parseDate(r.recordedAt ?? r.occurredAt) ?? 0;
+              return recorded < decidedAt;
+            });
           }
           await this.state.storage.put("state", db);
           return response({ ok: true });
@@ -348,18 +370,30 @@ export class SafeFamState {
             return response({ accepted: 0, duplicates: locations.length + events.length, rejected: 0, invalid: [], replayed: true });
           }
           const start = device.demoStartedAt ?? 0, end = device.demoEndsAt ?? 0;
-          const uploadOpen = end > 0 && Date.now() <= end + UPLOAD_GRACE_MS;
+          const uploadOpen = !device.demo || (end > 0 && Date.now() <= end + UPLOAD_GRACE_MS);
           let accepted = 0, rejected = 0, duplicates = 0;
           const add = (feature: string, row: Record<string, unknown>, timeField: string, kind: string) => {
             const id = row.clientEventId, at = parseDate(row[timeField]);
-            if (!validUuid(id) || at === null || at < start || at > end || !uploadOpen || device.consents[feature]?.granted !== true) { rejected++; return; }
+            const timeAllowed = at !== null && (device.demo
+              ? at >= start && at <= end && uploadOpen
+              : at >= Date.now() - RETENTION_MS && at <= Date.now() + 5 * 60 * 1000);
+            if (!validUuid(id) || !timeAllowed || !uploadOpen || device.consents[feature]?.granted !== true) { rejected++; return; }
             if (device.seenIds.includes(id)) { duplicates++; return; }
             if (kind === "location") {
               if (typeof row.latitude !== "number" || row.latitude < -90 || row.latitude > 90 || typeof row.longitude !== "number" || row.longitude < -180 || row.longitude > 180) { rejected++; return; }
               device.records.push({ feature, type: kind, clientEventId: id, recordedAt: new Date(at).toISOString(), latitude: row.latitude, longitude: row.longitude, accuracyM: typeof row.accuracyM === "number" ? Math.max(0, Math.min(row.accuracyM, 100000)) : null });
             } else {
-              if (!["screen_on", "screen_off", "boot", "permission_changed"].includes(String(row.type))) { rejected++; return; }
-              device.records.push({ feature, type: String(row.type), clientEventId: id, occurredAt: new Date(at).toISOString(), payload: row.payload && typeof row.payload === "object" ? row.payload : {} });
+              if (row.type === "app_usage") {
+                const packageName = row.packageName;
+                const intervalStart = parseDate(row.intervalStartAt), intervalEnd = parseDate(row.intervalEndAt);
+                if (typeof packageName !== "string" || packageName.length > 255 || !/^[A-Za-z][A-Za-z0-9_]*(?:\.[A-Za-z0-9_]+)+$/.test(packageName) ||
+                    !Number.isInteger(row.foregroundMs) || Number(row.foregroundMs) < 0 || Number(row.foregroundMs) > 3600000 ||
+                    intervalStart === null || intervalEnd === null || intervalEnd < intervalStart || intervalEnd > at + 5 * 60 * 1000 || intervalEnd - intervalStart > 60 * 60 * 1000) { rejected++; return; }
+                device.records.push({ feature, type: "app_usage", clientEventId: id, occurredAt: new Date(at).toISOString(), packageName, foregroundMs: Number(row.foregroundMs), intervalStartAt: new Date(intervalStart).toISOString(), intervalEndAt: new Date(intervalEnd).toISOString() });
+              } else {
+                if (!["screen_on", "screen_off", "boot", "permission_changed"].includes(String(row.type))) { rejected++; return; }
+                device.records.push({ feature, type: String(row.type), clientEventId: id, occurredAt: new Date(at).toISOString(), payload: row.payload && typeof row.payload === "object" ? row.payload : {} });
+              }
             }
             device.seenIds.push(id); accepted++;
           };
