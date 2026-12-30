@@ -241,6 +241,15 @@ test("device consent enables privacy-minimized app usage sync and emergency poll
   const afterAck = await h.call("agent/commands", undefined, token);
   assert.deepEqual((await afterAck.json() as any).data.commands, []);
 
+  const stopped = await h.call(`devices/${device.deviceId}/emergency/stop`, {}, cookie);
+  assert.equal(stopped.status, 200);
+  assert.equal((await stopped.json() as any).data.stopped, true);
+  const stoppedReport = await h.call(`devices/${device.deviceId}/emergency-report`, undefined, cookie);
+  assert.equal((await stoppedReport.json() as any).data.emergencyMode, false);
+  const stoppedSettings = await h.call("agent/settings", undefined, token);
+  assert.equal((await stoppedSettings.json() as any).data.emergencyMode, false);
+  assert.deepEqual((await (await h.call("agent/commands", undefined, token)).json() as any).data.commands, []);
+
   const revoked = await h.call("agent/consent", {
     feature: "activity", granted: false, noticeVersion: "2026-12-30", source: "on_device"
   }, token);
