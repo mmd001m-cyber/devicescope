@@ -8,8 +8,8 @@ import android.location.LocationManager
 import android.os.CancellationSignal
 import androidx.core.content.ContextCompat
 import androidx.core.location.LocationManagerCompat
+import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlin.coroutines.resume
-import kotlin.coroutines.suspendCoroutine
 
 object LocationAccess {
     fun foregroundGranted(context: Context): Boolean {
@@ -25,7 +25,9 @@ object LocationAccess {
 
     fun granted(context: Context): Boolean = foregroundGranted(context) && backgroundGranted(context)
 
-    suspend fun currentLocation(context: Context): Location? = suspendCoroutine { continuation ->
+    suspend fun currentLocation(context: Context): Location? = suspendCancellableCoroutine { continuation ->
+        val cancellation = CancellationSignal()
+        continuation.invokeOnCancellation { cancellation.cancel() }
         try {
             val manager = context.getSystemService(Context.LOCATION_SERVICE) as LocationManager
             val provider = when {
@@ -33,17 +35,18 @@ object LocationAccess {
                 manager.isProviderEnabled(LocationManager.GPS_PROVIDER) -> LocationManager.GPS_PROVIDER
                 else -> {
                     continuation.resume(null)
-                    return@suspendCoroutine
+                    return@suspendCancellableCoroutine
                 }
             }
-            val cancellation = CancellationSignal()
             LocationManagerCompat.getCurrentLocation(
                 manager, provider, cancellation, ContextCompat.getMainExecutor(context)
-            ) { location -> continuation.resume(location) }
+            ) { location ->
+                if (continuation.isActive) continuation.resume(location)
+            }
         } catch (_: SecurityException) {
-            continuation.resume(null)
+            if (continuation.isActive) continuation.resume(null)
         } catch (_: IllegalArgumentException) {
-            continuation.resume(null)
+            if (continuation.isActive) continuation.resume(null)
         }
     }
 }
