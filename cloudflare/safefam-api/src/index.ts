@@ -225,6 +225,32 @@ export class SafeFamState {
         }));
         return response(devices);
       }
+      const usageReportMatch = path.match(/^devices\/([^/]+)\/usage-report$/);
+      if (request.method === "GET" && usageReportMatch) {
+        const user = await this.sessionUser(request, db);
+        const device = db.devices[usageReportMatch[1]];
+        if (!device || device.userId !== user.id) throw new HttpError(404, "Device not found");
+        if (device.consents.activity?.granted !== true) return response({ enabled: false, apps: [], totalForegroundMs: 0, recordsCount: 0 });
+        const now = Date.now();
+        const from = url.searchParams.has("from") ? parseDate(url.searchParams.get("from")) : now - 7 * 24 * 60 * 60 * 1000;
+        const to = url.searchParams.has("to") ? parseDate(url.searchParams.get("to")) : now;
+        if (from === null || to === null || from > to || to - from > RETENTION_MS || to > now + 5 * 60 * 1000)
+          throw new HttpError(400, "Invalid usage report date range");
+        const records = device.records.filter(r => r.feature === "activity" && r.type === "app_usage")
+          .filter(r => { const at = parseDate(r.occurredAt); return at !== null && at >= from && at <= to; })
+          .slice(-500);
+        const grouped = new Map<string, { packageName: string; totalForegroundMs: number; intervals: number; latestUsedAt: string }>();
+        for (const record of records) {
+          const packageName = String(record.packageName);
+          const current = grouped.get(packageName) ?? { packageName, totalForegroundMs: 0, intervals: 0, latestUsedAt: String(record.occurredAt) };
+          current.totalForegroundMs += Number(record.foregroundMs) || 0;
+          current.intervals += 1;
+          if (String(record.occurredAt) > current.latestUsedAt) current.latestUsedAt = String(record.occurredAt);
+          grouped.set(packageName, current);
+        }
+        const apps = Array.from(grouped.values()).sort((a, b) => b.totalForegroundMs - a.totalForegroundMs);
+        return response({ enabled: true, from: new Date(from).toISOString(), to: new Date(to).toISOString(), apps, totalForegroundMs: apps.reduce((sum, app) => sum + app.totalForegroundMs, 0), recordsCount: records.length });
+      }
       const emergencyReportMatch = path.match(/^devices\/([^/]+)\/emergency-report$/);
       if (request.method === "GET" && emergencyReportMatch) {
         const user = await this.sessionUser(request, db);
