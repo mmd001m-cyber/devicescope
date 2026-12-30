@@ -72,7 +72,7 @@ async function loadTickets(){
  });
  }catch(e){root.replaceChildren(node("p","خطا: "+e.message));setStatus(e.message)}
 }
-el("connect").onclick=async()=>{adminToken=el("adminToken").value.trim();if(!adminToken){setStatus("توکن مدیریت لازم است.");return}try{await loadOrders();await loadTickets();setStatus("اتصال مدیریت برقرار شد.")}catch(e){setStatus("اتصال ناموفق: "+e.message)}};
+el("connect").onclick=async()=>{adminToken=el("adminToken").value.trim();if(!adminToken){setStatus("توکن مدیریت لازم است.");return}try{await adminRequest("admin/orders");setStatus("اتصال مدیریت برقرار شد.");await loadOrders();await loadTickets()}catch(e){setStatus("اتصال ناموفق: "+e.message)}};
 el("reloadOrders").onclick=loadOrders;el("reloadTickets").onclick=loadTickets;
 </script>
 </body></html>
