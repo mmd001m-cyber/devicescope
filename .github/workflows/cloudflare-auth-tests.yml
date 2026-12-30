@@ -84,7 +84,7 @@ jobs:
           node-version: 22
       - name: Verify deployed single-code recovery lifecycle
         env:
-          PREVIEW_URL: https://c5bd1442-safefam-staging.14aug1995.workers.dev
+          PREVIEW_URL: https://safefam-staging.14aug1995.workers.dev
         run: |
           set -euo pipefail
           health=$(curl -fsS "${PREVIEW_URL}/api/v1/health")
