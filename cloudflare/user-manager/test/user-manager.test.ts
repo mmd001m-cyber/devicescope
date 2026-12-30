@@ -126,3 +126,10 @@ test("service binding entrypoint routes internal requests to the Durable Object"
   assert.equal(response.status, 201);
   assert.equal((await response.json() as any).data.recoveryCodes.length, 2);
 });
+
+test("internal health probe returns a successful service response", async () => {
+  const h = harness();
+  const response = await h.call("health", {});
+  assert.equal(response.status, 200);
+  assert.deepEqual((await response.json() as any).data, { ok: true });
+});
