@@ -48,6 +48,7 @@ Existing event types `screen_on`, `screen_off`, `boot`, and `permission_changed`
 ## Emergency command polling
 
 - The user initiates emergency mode from the authenticated user panel: `POST /devices/:id/emergency`.
+- The account owner can stop it at any time using `POST /devices/:id/emergency/stop`. The server clears the active command and emergency state; the device observes `emergencyMode: false` through `GET /agent/settings`.
 - Android polls `GET /agent/commands` using its device token. An unacknowledged emergency request is returned as `type: "emergency_mode"`, with a unique command `id` and `locationAllowed`.
 - `locationAllowed` is true only when location consent is still active. Emergency mode must never bypass revoked consent or Android OS permission checks.
 - After receiving and persisting the command locally, Android acknowledges it using `POST /agent/commands/ack` with `{ "commandId": "<id>" }`. Acknowledgement means received, not that location collection or any other operation has completed.
@@ -57,4 +58,4 @@ Existing event types `screen_on`, `screen_off`, `boot`, and `permission_changed`
 
 The development branch contains a Kotlin Android companion with pairing, Keystore-backed token storage, an on-device activity-consent control, Usage Access checks, hourly `UsageStatsManager` aggregation, a persistent retry batch, WorkManager scheduling, emergency-command receipt/acknowledgement, and consent revocation/unpair handling. The API accepts consented `app_usage` events and exposes per-package usage summaries to the user panel.
 
-The Android client does **not** collect location yet. Although the API has location-consent and location-record support, no Android runtime/background location permission flow or location collector is implemented. Emergency command acknowledgement is only proof of receipt, not proof of location tracking. Messaging-platform integrations are not implemented. CI APK compilation is not a substitute for testing on physical Android devices and OEM variants. Staging CI is not a production release.
+The Android client does **not** collect location yet. Although the API has location-consent and location-record support, no Android runtime/background location permission flow or location collector is implemented. The emergency stop endpoint only clears server-side emergency state; it is not proof that a location collector has been started or stopped on a device. Emergency command acknowledgement is only proof of receipt, not proof of location tracking. Messaging-platform integrations are not implemented. CI APK compilation is not a substitute for testing on physical Android devices and OEM variants. Staging CI is not a production release.
