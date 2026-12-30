@@ -1,0 +1,115 @@
+package com.devicescope.agent
+import android.app.Activity
+import android.content.Intent
+import android.os.Bundle
+import android.provider.Settings
+import android.widget.Button
+import android.widget.CheckBox
+import android.widget.EditText
+import android.widget.LinearLayout
+import android.widget.TextView
+import androidx.work.Constraints
+import androidx.work.ExistingPeriodicWorkPolicy
+import androidx.work.NetworkType
+import androidx.work.PeriodicWorkRequestBuilder
+import androidx.work.WorkManager
+import java.util.concurrent.TimeUnit
+
+class MainActivity : Activity() {
+    private lateinit var status: TextView
+    private lateinit var consent: CheckBox
+    private lateinit var code: EditText
+    private val prefs by lazy { getSharedPreferences("agent", MODE_PRIVATE) }
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        val root = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(32, 32, 32, 32) }
+        root.addView(TextView(this).apply { text = "DeviceScope Agent"; textSize = 26f })
+        root.addView(TextView(this).apply {
+            text = "پایش فعالیت فقط با رضایت روشن و مجوز Usage Access فعال می‌شود. فقط شناسه بسته برنامه و مدت استفاده ارسال می‌شود؛ پیام‌ها، اعلان‌ها، مخاطبان، تصویر و صدای دستگاه جمع‌آوری نمی‌شوند."
+            textSize = 14f
+        })
+        status = TextView(this).apply { textSize = 13f; setPadding(0, 20, 0, 20) }
+        root.addView(status)
+        code = EditText(this).apply { hint = "کد ۱۲ رقمی اتصال از پنل کاربری" }
+        root.addView(code)
+        root.addView(Button(this).apply { text = "اتصال دستگاه"; setOnClickListener { pairDevice() } })
+        consent = CheckBox(this).apply {
+            text = "با ثبت نام برنامه‌ها و مدت استفاده آن‌ها موافقم"
+            isChecked = prefs.getBoolean("activity_consent", false)
+        }
+        root.addView(consent)
+        root.addView(Button(this).apply { text = "باز کردن مجوز Usage Access"; setOnClickListener { startActivity(Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS)) } })
+        root.addView(Button(this).apply { text = "ثبت رضایت و فعال‌سازی"; setOnClickListener { saveConsent() } })
+        root.addView(Button(this).apply { text = "لغو رضایت"; setOnClickListener { revokeConsent() } })
+        root.addView(Button(this).apply {
+            text = "قطع اتصال این دستگاه"
+            setOnClickListener {
+                WorkManager.getInstance(this@MainActivity).cancelUniqueWork("devicescope-agent")
+                SecureStore.clear(this@MainActivity)
+                prefs.edit().clear().apply()
+                consent.isChecked = false
+                refreshStatus()
+            }
+        })
+        setContentView(root)
+        refreshStatus()
+    }
+
+    override fun onResume() { super.onResume(); if (::status.isInitialized) refreshStatus() }
+
+    private fun pairDevice() {
+        val value = code.text.toString().trim()
+        if (!value.matches(Regex("[A-Fa-f0-9]{12}"))) { status.text = "کد اتصال باید ۱۲ نویسه هگزادسیمال باشد."; return }
+        status.text = "در حال اتصال…"
+        Thread {
+            try {
+                val data = Api.pair(value, "DeviceScope Android", android.os.Build.MODEL.take(60), "Android " + android.os.Build.VERSION.RELEASE.take(12))
+                SecureStore.save(this, data.getString("token"))
+                runOnUiThread { status.text = "دستگاه متصل شد. شناسه: " + data.optString("deviceId"); scheduleWorker() }
+            } catch (e: Exception) { runOnUiThread { status.text = "اتصال ناموفق: " + (e.message ?: "خطای نامشخص") } }
+        }.start()
+    }
+
+    private fun saveConsent() {
+        val token = SecureStore.read(this) ?: run { status.text = "ابتدا دستگاه را متصل کنید."; return }
+        if (!consent.isChecked) { revokeConsent(); return }
+        if (!UsageAccess.granted(this)) {
+            status.text = "برای فعال‌سازی، مجوز Usage Access را در تنظیمات Android اعطا کنید."
+            startActivity(Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS))
+            return
+        }
+        status.text = "در حال ثبت رضایت…"
+        Thread {
+            try {
+                Api.request("agent/consent", "POST", token, org.json.JSONObject()
+                    .put("feature", "activity").put("granted", true)
+                    .put("noticeVersion", "2026-12-30").put("source", "on_device"))
+                prefs.edit().putBoolean("activity_consent", true).putBoolean("revoke_pending", false).apply()
+                runOnUiThread { status.text = "رضایت ثبت شد؛ همگام‌سازی دوره‌ای فعال شد."; scheduleWorker() }
+            } catch (e: Exception) { runOnUiThread { status.text = "ثبت رضایت ناموفق: " + (e.message ?: "خطای نامشخص") } }
+        }.start()
+    }
+
+    private fun revokeConsent() {
+        prefs.edit().putBoolean("activity_consent", false).putBoolean("revoke_pending", true).apply()
+        consent.isChecked = false
+        if (SecureStore.read(this) == null) { status.text = "رضایت محلی لغو شد."; return }
+        scheduleWorker()
+        status.text = "رضایت محلی فوراً لغو شد؛ ارسال لغو به سرور در پس‌زمینه انجام می‌شود."
+    }
+
+    private fun scheduleWorker() {
+        val constraints = Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build()
+        val work = PeriodicWorkRequestBuilder<AgentWorker>(15, TimeUnit.MINUTES).setConstraints(constraints).build()
+        WorkManager.getInstance(this).enqueueUniquePeriodicWork("devicescope-agent", ExistingPeriodicWorkPolicy.UPDATE, work)
+    }
+
+    private fun refreshStatus() {
+        val connected = SecureStore.read(this) != null
+        status.text = "اتصال: " + if (connected) "فعال" else "ندارد" +
+            "\nمجوز Usage Access: " + if (UsageAccess.granted(this)) "اعطا شده" else "اعطا نشده" +
+            "\nرضایت فعالیت: " + if (prefs.getBoolean("activity_consent", false)) "فعال" else "لغوشده" +
+            "\nفرمان اضطراری دریافت‌شده: " + if (prefs.getBoolean("emergency_received", false)) "بله" else "خیر"
+    }
+}
