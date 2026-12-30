@@ -262,4 +262,12 @@ test("device consent enables privacy-minimized app usage sync and emergency poll
     }]
   }, token);
   assert.equal((await afterRevocation.json() as any).data.rejected, 1, "revoked consent blocks subsequent uploads");
+
+  const unpaired = await h.call("agent/unpair", {}, token);
+  assert.equal(unpaired.status, 200);
+  assert.equal((await unpaired.json() as any).data.revoked, true);
+  const revokedToken = await h.call("agent/settings", undefined, token);
+  assert.equal(revokedToken.status, 401, "unpairing invalidates the device token");
+  const devices = await h.call("devices", undefined, cookie);
+  assert.equal((await devices.json() as any).data[0].connectionStatus, "revoked");
 });
