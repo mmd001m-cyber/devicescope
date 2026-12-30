@@ -61,7 +61,13 @@ class MainActivity : Activity() {
         if (SecureStore.read(this) != null) scheduleWorker()
     }
 
-    override fun onResume() { super.onResume(); if (::status.isInitialized) refreshStatus() }
+    override fun onResume() {
+        super.onResume()
+        if (::status.isInitialized) {
+            if (prefs.getBoolean("activity_consent", false) && !UsageAccess.granted(this)) revokeConsent()
+            else refreshStatus()
+        }
+    }
 
     private fun pairDevice() {
         val value = code.text.toString().trim()
