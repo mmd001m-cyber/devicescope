@@ -11,7 +11,7 @@ function harness(options: { malformedIssue?: boolean; failFinalizeOnce?: boolean
   const storage = new MemoryStorage();
   const state = { storage, async blockConcurrencyWhile<T>(fn: () => Promise<T>) { return fn(); } };
   const accounts = new Map<string, { username: string; codes: string[] }>();
-  const operations = new Map<string, { accountId: string; username: string; recoveryCode: string; codes: string[]; finalized: boolean }>();
+  const operations = new Map<string, { accountId: string; username: string; recoveryCode: string; codes: string[]; committed: boolean; finalized: boolean }>();
   let failFinalize = options.failFinalizeOnce === true;
   const env = { USER_MANAGER: { fetch: async (req: Request) => {
     const path = new URL(req.url).pathname.replace(/^\/+/, "");
@@ -34,12 +34,19 @@ function harness(options: { malformedIssue?: boolean; failFinalizeOnce?: boolean
       if (!account.codes.includes(payload.recoveryCode))
         return new Response(JSON.stringify({ message: "Wrong username or recovery code" }), { status: 401 });
       const codes = ["c".repeat(64), "d".repeat(64)];
-      operations.set(payload.operationId, { accountId: payload.accountId, username: payload.username, recoveryCode: payload.recoveryCode, codes, finalized: false });
+      operations.set(payload.operationId, { accountId: payload.accountId, username: payload.username, recoveryCode: payload.recoveryCode, codes, committed: false, finalized: false });
       return new Response(JSON.stringify({ data: { status: "prepared", recoveryCodes: codes } }));
+    }
+    if (path === "commit") {
+      const operation = operations.get(payload.operationId);
+      if (!operation) return new Response(JSON.stringify({ message: "Not found" }), { status: 404 });
+      operation.committed = true;
+      return new Response(JSON.stringify({ data: { committed: true } }));
     }
     if (path === "finalize") {
       const operation = operations.get(payload.operationId);
       if (!operation) return new Response(JSON.stringify({ message: "Not found" }), { status: 404 });
+      if (!operation.committed) return new Response(JSON.stringify({ message: "Not committed" }), { status: 409 });
       if (failFinalize) { failFinalize = false; return new Response(JSON.stringify({ message: "Temporary failure" }), { status: 503 }); }
       if (!operation.finalized) {
         account.codes = operation.codes;
