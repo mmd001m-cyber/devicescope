@@ -34,8 +34,8 @@ jobs:
       - name: Smoke test isolated branch Preview
         if: matrix.directory == 'cloudflare/safefam-api'
         env:
-          PREVIEW_URL: https://work-auth-flow-hardening-safefam-staging.14aug1995.workers.dev
-          PREVIEW_VERSION_URL: https://956f7408-safefam-staging.14aug1995.workers.dev
+          PREVIEW_URL: https://db98f61f-safefam-staging.14aug1995.workers.dev
+          PREVIEW_VERSION_URL: https://work-auth-flow-hardening-safefam-staging.14aug1995.workers.dev
         run: |
           set -euo pipefail
           for url in "${PREVIEW_URL}" "${PREVIEW_VERSION_URL}"; do
