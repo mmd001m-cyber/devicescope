@@ -59,7 +59,7 @@ function harness(options: { malformedIssue?: boolean; failFinalizeOnce?: boolean
   } } };
   const worker = new SafeFamState(state as any, env as any);
   const call = (path: string, body?: unknown, cookie?: string) => worker.fetch(new Request("https://unit.test/api/v1/" + path, {
-    method: path === "auth/me" || path === "health" || path === "devices" || /^devices\/[^/]+\/(permissions|sync-status)$/.test(path) ? "GET" : "POST",
+    method: path === "auth/me" || path === "health" || path === "devices" || path === "agent/commands" || /^devices\/[^/]+\/(permissions|sync-status)$/.test(path) ? "GET" : "POST",
     headers: { "x-requested-with": "devicescope", ...(body === undefined ? {} : { "content-type": "application/json" }), ...(cookie?.startsWith("Bearer ") ? { authorization: cookie } : cookie ? { cookie } : {}) },
     ...(body === undefined ? {} : { body: JSON.stringify(body) })
   }));
@@ -182,4 +182,63 @@ test("authenticated panel lists owned devices and returns permissions and sync h
   const isolated = await h.call("devices", undefined, otherCookie);
   assert.deepEqual((await isolated.json() as any).data, []);
   assert.equal((await h.call("devices", undefined)).status, 401);
+});
+
+
+test("device consent enables privacy-minimized app usage sync and emergency polling", async () => {
+  const h = harness();
+  const registered = await h.call("auth/register", validUser);
+  const cookie = registered.headers.get("set-cookie")!.split(";")[0];
+  const codeResponse = await h.call("devices/pairing-code", {}, cookie);
+  const code = (await codeResponse.json() as any).data.code;
+  const paired = await h.call("pairing", {
+    code, name: "Consent Android", model: "Pixel Test", androidVersion: "Android 15"
+  });
+  const device = (await paired.json() as any).data;
+  const token = "Bearer " + device.token;
+
+  const consent = await h.call("agent/consent", {
+    feature: "activity", granted: true, noticeVersion: "2026-12-30", source: "on_device"
+  }, token);
+  assert.equal(consent.status, 200);
+
+  const end = Date.now();
+  const start = end - 30 * 60 * 1000;
+  const sync = await h.call("agent/sync", {
+    batchId: "423e4567-e89b-42d3-a456-426614174000",
+    events: [{
+      clientEventId: "523e4567-e89b-42d3-a456-426614174000",
+      type: "app_usage",
+      packageName: "com.example.reader",
+      foregroundMs: 120000,
+      intervalStartAt: new Date(start).toISOString(),
+      intervalEndAt: new Date(end).toISOString(),
+      occurredAt: new Date(end).toISOString()
+    }]
+  }, token);
+  assert.equal(sync.status, 200);
+  assert.equal((await sync.json() as any).data.accepted, 1);
+
+  const emergency = await h.call(`devices/${device.deviceId}/emergency`, {}, cookie);
+  assert.equal(emergency.status, 200);
+  const polled = await h.call("agent/commands", undefined, token);
+  assert.equal(polled.status, 200);
+  const commands = (await polled.json() as any).data.commands;
+  assert.equal(commands.length, 1);
+  assert.equal(commands[0].type, "emergency_mode");
+  assert.equal(commands[0].locationAllowed, false);
+
+  const ack = await h.call("agent/commands/ack", { commandId: commands[0].id }, token);
+  assert.equal(ack.status, 200);
+  assert.equal((await ack.json() as any).data.acknowledged, true);
+  const afterAck = await h.call("agent/commands", undefined, token);
+  assert.deepEqual((await afterAck.json() as any).data.commands, []);
+
+  const revoked = await h.call("agent/consent", {
+    feature: "activity", granted: false, noticeVersion: "2026-12-30", source: "on_device"
+  }, token);
+  assert.equal(revoked.status, 200);
+  const report = await h.call(`devices/${device.deviceId}/emergency-report`, undefined, cookie);
+  assert.equal(report.status, 200);
+  assert.equal((await report.json() as any).data.events.length, 0);
 });
