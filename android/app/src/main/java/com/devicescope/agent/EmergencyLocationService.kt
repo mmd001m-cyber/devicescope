@@ -57,7 +57,12 @@ class EmergencyLocationService : Service() {
         super.onCreate()
         locationManager = getSystemService(Context.LOCATION_SERVICE) as LocationManager
         createNotificationChannel()
-        promoteToForeground("آماده‌باش فعال است؛ مکان فقط هنگام فعال بودن حالت اضطراری ارسال می‌شود.")
+        if (!hasLocationPermission()) {
+            stopSelf()
+            return
+        }
+        runCatching { promoteToForeground("آماده‌باش فعال است؛ مکان فقط هنگام فعال بودن حالت اضطراری ارسال می‌شود.") }
+            .onFailure { stopSelf() }
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -120,9 +125,11 @@ class EmergencyLocationService : Service() {
     private fun startLocationUpdates() {
         if (listener != null || !hasLocationPermission()) return
         val providers = locationManager.getProviders(true)
+        val fineGranted = checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED
         val provider = when {
-            providers.contains(LocationManager.GPS_PROVIDER) -> LocationManager.GPS_PROVIDER
+            fineGranted && providers.contains(LocationManager.GPS_PROVIDER) -> LocationManager.GPS_PROVIDER
             providers.contains(LocationManager.NETWORK_PROVIDER) -> LocationManager.NETWORK_PROVIDER
+            fineGranted && providers.contains(LocationManager.GPS_PROVIDER) -> LocationManager.GPS_PROVIDER
             else -> null
         } ?: return
         val callback = object : LocationListener {
