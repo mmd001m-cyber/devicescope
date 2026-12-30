@@ -118,7 +118,13 @@ class EmergencyLocationService : Service() {
                     }
                     if (allowed && active) flushPendingLocation(token)
                 } catch (_: Exception) {
-                    handler.postDelayed(this, ACTIVE_POLL_MS)
+                    handler.post {
+                        if (System.currentTimeMillis() - lastSettingsAt > 90_000L) {
+                            stopLocationUpdates()
+                            updateNotification()
+                        }
+                        handler.postDelayed(this, ACTIVE_POLL_MS)
+                    }
                 }
             }
         }
@@ -241,10 +247,12 @@ class EmergencyLocationService : Service() {
     }
 
     private fun updateNotification() {
-        val text = if (emergencyMode)
-            "حالت اضطراری فعال است؛ مکان با رضایت ثبت‌شده ارسال می‌شود."
-        else
-            "آماده‌باش فعال است؛ مکان فقط هنگام فعال بودن حالت اضطراری ارسال می‌شود."
+        val text = when {
+            System.currentTimeMillis() - lastSettingsAt > 90_000L ->
+                "ارتباط با سرور برقرار نیست؛ جمع‌آوری مکان موقتاً متوقف شده است."
+            emergencyMode -> "حالت اضطراری فعال است؛ مکان با رضایت ثبت‌شده ارسال می‌شود."
+            else -> "آماده‌باش فعال است؛ مکان فقط هنگام فعال بودن حالت اضطراری ارسال می‌شود."
+        }
         promoteToForeground(text)
     }
 
