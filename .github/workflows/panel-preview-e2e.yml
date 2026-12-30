@@ -1,6 +1,9 @@
 name: Panel Preview E2E
 
 on:
+  push:
+    branches:
+      - work/auth-flow-hardening
   pull_request:
     branches:
       - main
