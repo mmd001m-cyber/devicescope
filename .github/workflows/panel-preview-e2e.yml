@@ -29,7 +29,7 @@ jobs:
           npx playwright install --with-deps chromium
       - name: Register, pair device, inspect panel, recover and log in
         env:
-          PANEL_PREVIEW_URL: https://ff4e7b0c.devicescope-panel.pages.dev
+          PANEL_PREVIEW_URL: https://c1aaef24.devicescope-panel.pages.dev
         run: |
           cd /tmp/panel-e2e
           node --input-type=module <<'NODE'
@@ -46,6 +46,9 @@ jobs:
           try {
             const response = await page.goto(process.env.PANEL_PREVIEW_URL, { waitUntil: 'domcontentloaded' });
             assert.equal(response?.status(), 200, 'Panel preview must return HTTP 200');
+            const initialHtml = await page.content();
+            assert.ok(initialHtml.includes('حالت اضطراری سرقت'), 'User panel must expose the theft emergency page');
+            assert.ok(!initialHtml.includes('ورود مدیر') && !initialHtml.includes('admin-login'), 'Public user panel must not expose admin login');
 
             await page.getByRole('button', { name: 'ایجاد حساب کاربری' }).first().click();
             await page.locator('#regname').fill(username);
@@ -119,6 +122,13 @@ jobs:
             await page.getByRole('button', { name: 'ورود به پنل کاربر' }).click();
             await page.waitForFunction(() => document.querySelector('#dashboard')?.classList.contains('active'));
             assert.ok((await page.locator('#dashboard').textContent()).includes('خوش آمدید'));
+            await page.getByRole('button', { name: 'حالت اضطراری سرقت' }).click();
+            await page.waitForFunction(() => document.querySelector('#theft')?.classList.contains('active'));
+            assert.ok((await page.locator('#theft').textContent()).includes('اعلام سرقت'));
+            const tokenPage = await browser.newPage();
+            const tokenResponse = await tokenPage.goto(process.env.PANEL_PREVIEW_URL + '/token-check.html', { waitUntil: 'domcontentloaded' });
+            assert.equal(tokenResponse?.status(), 200, 'Token check page must return HTTP 200');
+            assert.ok((await tokenPage.locator('h1').textContent()).includes('بررسی اعتبار توکن دستگاه'));
 
             console.log('PASS: panel load, account registration, recovery codes, pairing, device list, permissions, sync rejection, account recovery and login.');
           } finally {
