@@ -1,0 +1,78 @@
+<!doctype html>
+<html lang="fa" dir="rtl">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>DeviceScope · مدیریت امن</title>
+<style>
+body{font-family:system-ui,sans-serif;max-width:980px;margin:2rem auto;padding:0 1rem;background:#101827;color:#eef2f7}
+.card{background:#1b293b;border:1px solid #35445a;border-radius:12px;padding:1rem;margin:1rem 0}
+input,textarea,button{font:inherit;padding:.65rem;border-radius:8px;border:1px solid #65758b;margin:.25rem;max-width:100%}
+input,textarea{background:#0d1725;color:#fff}button{cursor:pointer;background:#245b90;color:white}button.danger{background:#8c2d39}
+small,.muted{color:#b5c3d5}pre{white-space:pre-wrap;overflow-wrap:anywhere;background:#0d1725;padding:.75rem;border-radius:8px}
+.row{display:flex;gap:.5rem;flex-wrap:wrap;align-items:center}
+</style>
+</head>
+<body>
+<h1>پنل مدیریت DeviceScope</h1>
+<p class="muted">توکن مدیریت فقط در حافظه همین صفحه نگه‌داری می‌شود و در Local Storage ذخیره نمی‌شود. این صفحه را فقط از اتصال HTTPS باز کنید.</p>
+<section class="card">
+<label for="adminToken">توکن مدیریت (ADMIN_API_TOKEN)</label>
+<div class="row"><input id="adminToken" type="password" autocomplete="off" style="flex:1" placeholder="توکن مدیریت را وارد کنید"><button id="connect">اتصال امن</button></div>
+<div id="status" role="status">هنوز متصل نشده‌اید.</div>
+</section>
+<section>
+<h2>سفارش‌ها و لایسنس‌ها</h2><button id="reloadOrders">بارگذاری سفارش‌ها</button><div id="orders"></div>
+</section>
+<section>
+<h2>درخواست‌های پشتیبانی</h2><button id="reloadTickets">بارگذاری تیکت‌ها</button><div id="tickets"></div>
+</section>
+<script>
+let adminToken="";
+const el=id=>document.getElementById(id);
+function node(tag,text,cls){const n=document.createElement(tag);if(text!==undefined)n.textContent=text;if(cls)n.className=cls;return n}
+async function adminRequest(path,method="GET",body){
+ const r=await fetch("/api/v1/"+path,{method,headers:{"X-Requested-With":"devicescope","X-Admin-Token":adminToken,...(body?{"Content-Type":"application/json"}:{})},...(body?{body:JSON.stringify(body)}:{})});
+ const raw=await r.text();let data={};try{data=raw?JSON.parse(raw):{}}catch{}
+ if(!r.ok)throw new Error(data.message||("HTTP "+r.status));return data.data??data;
+}
+function setStatus(s){el("status").textContent=s}
+async function loadOrders(){
+ const root=el("orders");root.replaceChildren(node("p","در حال دریافت…"));
+ try{const rows=await adminRequest("admin/orders");root.replaceChildren();
+ if(!rows.length){root.append(node("p","سفارشی وجود ندارد."));return}
+ rows.forEach(o=>{
+  const card=node("article",undefined,"card");card.append(node("h3","سفارش "+o.id),node("p",o.username+" · "+o.planId+" · "+o.seats+" دستگاه · "+o.termDays+" روز"),node("p","وضعیت: "+o.status));
+  if(o.paymentReference)card.append(node("p","مرجع پرداخت: "+o.paymentReference));
+  if(o.status==="awaiting_quote"){
+   const amount=node("input");amount.type="number";amount.min="1";amount.placeholder="مبلغ به کوچک‌ترین واحد پول";
+   const currency=node("input");currency.value="IRR";currency.maxLength=3;currency.placeholder="کد ارز";
+   const quote=node("button","ثبت پیش‌فاکتور");quote.onclick=async()=>{try{await adminRequest("admin/orders/"+o.id+"/quote","POST",{amountMinor:Number(amount.value),currency:currency.value.toUpperCase()});loadOrders()}catch(e){setStatus(e.message)}};
+   card.append(amount,currency,quote);
+  }
+  if(o.status==="pending_review"){
+   const approve=node("button","تأیید پرداخت و صدور لایسنس");approve.onclick=async()=>{try{const d=await adminRequest("admin/orders/"+o.id+"/approve","POST",{});const out=node("pre","کد لایسنس (این کد را فقط به صاحب سفارش تحویل دهید):\n"+d.licenseCode);card.append(out);loadOrders()}catch(e){setStatus(e.message)}};
+   const reject=node("button","رد پرداخت","danger");reject.onclick=async()=>{try{await adminRequest("admin/orders/"+o.id+"/reject","POST",{});loadOrders()}catch(e){setStatus(e.message)}};
+   card.append(approve,reject);
+  }
+  if(o.status==="approved"&&o.licenseId){const issue=node("button","نمایش مجدد کد امضاشده");issue.onclick=async()=>{try{const d=await adminRequest("admin/orders/"+o.id+"/approve","POST",{});card.append(node("pre",d.licenseCode))}catch(e){setStatus(e.message)}};card.append(issue)}
+  root.append(card);
+ });
+ }catch(e){root.replaceChildren(node("p","خطا: "+e.message));setStatus(e.message)}
+}
+async function loadTickets(){
+ const root=el("tickets");root.replaceChildren(node("p","در حال دریافت…"));
+ try{const rows=await adminRequest("admin/support/tickets");root.replaceChildren();
+ if(!rows.length){root.append(node("p","تیکتی وجود ندارد."));return}
+ rows.forEach(t=>{
+  const card=node("article",undefined,"card");card.append(node("h3",t.subject),node("p","کاربر: "+t.username+" · "+t.status),node("p",t.message));
+  if(t.reply)card.append(node("p","پاسخ قبلی: "+t.reply));
+  const reply=node("textarea");reply.rows=3;reply.placeholder="پاسخ پشتیبانی";
+  const send=node("button","ثبت پاسخ");send.onclick=async()=>{try{await adminRequest("admin/support/tickets/"+t.id+"/reply","POST",{reply:reply.value});loadTickets()}catch(e){setStatus(e.message)}};
+  card.append(reply,send);root.append(card);
+ });
+ }catch(e){root.replaceChildren(node("p","خطا: "+e.message));setStatus(e.message)}
+}
+el("connect").onclick=async()=>{adminToken=el("adminToken").value.trim();if(!adminToken){setStatus("توکن مدیریت لازم است.");return}try{await loadOrders();await loadTickets();setStatus("اتصال مدیریت برقرار شد.")}catch(e){setStatus("اتصال ناموفق: "+e.message)}};
+el("reloadOrders").onclick=loadOrders;el("reloadTickets").onclick=loadTickets;
+</script>
+</body></html>
