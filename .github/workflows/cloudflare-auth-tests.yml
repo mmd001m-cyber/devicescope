@@ -30,3 +30,4 @@ jobs:
           node-version: 22
       - run: npm install --no-package-lock --ignore-scripts
       - run: npm test
+      - run: npx wrangler deploy --dry-run
