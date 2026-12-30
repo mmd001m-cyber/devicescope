@@ -1,5 +1,6 @@
 package com.devicescope.agent
 import android.app.AppOpsManager
+import android.app.usage.UsageEvents
 import android.app.usage.UsageStatsManager
 import android.content.Context
 import android.os.Process
@@ -10,12 +11,36 @@ object UsageAccess {
         @Suppress("DEPRECATION")
         return ops.checkOpNoThrow(AppOpsManager.OPSTR_GET_USAGE_STATS, Process.myUid(), context.packageName) == AppOpsManager.MODE_ALLOWED
     }
+
     fun collectHourly(context: Context, start: Long, end: Long): List<UsageRow> {
         val manager = context.getSystemService(Context.USAGE_STATS_SERVICE) as UsageStatsManager
-        val rows = manager.queryUsageStats(UsageStatsManager.INTERVAL_BEST, start, end) ?: return emptyList()
-        return rows.asSequence().filter { it.packageName != context.packageName && it.totalTimeInForeground > 0L }
-            .map { UsageRow(it.packageName, it.totalTimeInForeground.coerceIn(0L, 3600000L), start, end) }
-            .filter { it.foregroundMs > 0L }.distinctBy { it.packageName }.toList()
+        val stream = manager.queryEvents(start, end)
+        val event = UsageEvents.Event()
+        val totals = linkedMapOf<String, Long>()
+        var activePackage: String? = null
+        var activeSince = start
+        while (stream.hasNextEvent()) {
+            stream.getNextEvent(event)
+            val packageName = event.packageName ?: continue
+            val foreground = event.eventType == UsageEvents.Event.MOVE_TO_FOREGROUND ||
+                (android.os.Build.VERSION.SDK_INT >= 29 && event.eventType == UsageEvents.Event.ACTIVITY_RESUMED)
+            val background = event.eventType == UsageEvents.Event.MOVE_TO_BACKGROUND ||
+                (android.os.Build.VERSION.SDK_INT >= 29 && (event.eventType == UsageEvents.Event.ACTIVITY_PAUSED ||
+                    event.eventType == UsageEvents.Event.ACTIVITY_STOPPED))
+            if (foreground) {
+                if (activePackage != null && activePackage != packageName) {
+                    totals[activePackage!!] = (totals[activePackage!!] ?: 0L) + (event.timeStamp - activeSince).coerceAtLeast(0L)
+                }
+                activePackage = packageName
+                activeSince = event.timeStamp.coerceIn(start, end)
+            } else if (background && activePackage == packageName) {
+                totals[packageName] = (totals[packageName] ?: 0L) + (event.timeStamp - activeSince).coerceAtLeast(0L)
+                activePackage = null
+            }
+        }
+        if (activePackage != null) totals[activePackage!!] = (totals[activePackage!!] ?: 0L) + (end - activeSince).coerceAtLeast(0L)
+        return totals.filter { it.key != context.packageName && it.value > 0L }
+            .map { UsageRow(it.key, it.value.coerceAtMost(3_600_000L), start, end) }
     }
 }
 data class UsageRow(val packageName: String, val foregroundMs: Long, val start: Long, val end: Long)
