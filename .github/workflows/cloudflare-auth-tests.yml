@@ -56,7 +56,7 @@ jobs:
           npx wrangler deploy --config wrangler.jsonc
 
   deploy-staging-api:
-    if: github.event_name == 'push' && github.ref == 'refs/heads/work/auth-flow-hardening'
+    if: github.event_name == 'push' && (github.ref == 'refs/heads/work/auth-flow-hardening' || github.ref == 'refs/heads/work/complete-location-commerce-connectors-device-qa')
     needs: [worker-tests, deploy-staging-user-manager]
     runs-on: ubuntu-latest
     steps:
@@ -74,7 +74,7 @@ jobs:
           npx wrangler deploy
 
   staging-recovery-smoke-test:
-    if: github.event_name == 'push' && github.ref == 'refs/heads/work/auth-flow-hardening'
+    if: github.event_name == 'push' && (github.ref == 'refs/heads/work/auth-flow-hardening' || github.ref == 'refs/heads/work/complete-location-commerce-connectors-device-qa')
     needs: deploy-staging-api
     runs-on: ubuntu-latest
     steps:
