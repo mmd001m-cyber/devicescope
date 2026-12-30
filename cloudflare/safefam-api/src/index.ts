@@ -17,7 +17,7 @@ type User = { id: string; username: string; salt: string; passwordHash: string; 
 type Session = { userId: string; expiresAt: number };
 type PairCode = { userId: string; demo: boolean; expiresAt: number };
 type Consent = { granted: boolean; decidedAt: number; noticeVersion: string };
-type DeviceRecord = { id: string; userId: string; owner: string; name: string; model: string; androidVersion: string; tokenHash: string; demo: boolean; demoStartedAt?: number; demoEndsAt?: number; consents: Record<string, Consent>; records: Array<Record<string, unknown>>; seenIds: string[]; batches: string[]; lastSeenAt: number; lastSyncAt?: number };
+type DeviceRecord = { id: string; userId: string; owner: string; name: string; model: string; androidVersion: string; tokenHash: string; demo: boolean; demoStartedAt?: number; demoEndsAt?: number; consents: Record<string, Consent>; records: Array<Record<string, unknown>>; seenIds: string[]; batches: string[]; syncLogs?: Array<{ status: string; accepted: number; rejected: number; startedAt: number; finishedAt: number }>; lastSeenAt: number; lastSyncAt?: number };
 type RecoveryOperation = { userId: string; username: string; passwordFingerprint: string; recoveryCodeFingerprint: string; recoveryCodes: string[]; status: "finalizing" | "finalized"; createdAt: number };
 type Store = { users: Record<string, User>; sessions: Record<string, Session>; pairCodes: Record<string, PairCode>; devices: Record<string, DeviceRecord>; rates: Record<string, number[]>; recoveryOperations: Record<string, RecoveryOperation> };
 const EMPTY: Store = { users: {}, sessions: {}, pairCodes: {}, devices: {}, rates: {}, recoveryOperations: {} };
@@ -213,6 +213,39 @@ export class SafeFamState {
         await this.state.storage.put("state", db);
         return response({ ok: true }, 200, { "set-cookie": "ds_session=; HttpOnly; Secure; SameSite=Strict; Path=/api/v1; Max-Age=0" });
       }
+      if (request.method === "GET" && path === "devices") {
+        const user = await this.sessionUser(request, db);
+        const devices = Object.values(db.devices).filter(d => d.userId === user.id).map(d => ({
+          id: d.id, name: d.name, model: d.model, androidVersion: d.androidVersion,
+          connectionStatus: Date.now() - d.lastSeenAt <= 5 * 60 * 1000 ? "online" : "offline",
+          lastSeenAt: new Date(d.lastSeenAt).toISOString(),
+          lastSyncAt: d.lastSyncAt ? new Date(d.lastSyncAt).toISOString() : null
+        }));
+        return response(devices);
+      }
+      const permissionsMatch = path.match(/^devices\/([^/]+)\/permissions$/);
+      if (request.method === "GET" && permissionsMatch) {
+        const user = await this.sessionUser(request, db);
+        const device = db.devices[permissionsMatch[1]];
+        if (!device || device.userId !== user.id) throw new HttpError(404, "Device not found");
+        const permissions = ["location", "activity"].map(feature => ({
+          feature, granted: device.consents[feature]?.granted === true,
+          decidedAt: device.consents[feature]?.decidedAt ? new Date(device.consents[feature].decidedAt).toISOString() : null,
+          noticeVersion: device.consents[feature]?.noticeVersion ?? null
+        }));
+        return response({ permissions });
+      }
+      const syncStatusMatch = path.match(/^devices\/([^/]+)\/sync-status$/);
+      if (request.method === "GET" && syncStatusMatch) {
+        const user = await this.sessionUser(request, db);
+        const device = db.devices[syncStatusMatch[1]];
+        if (!device || device.userId !== user.id) throw new HttpError(404, "Device not found");
+        const recent = (device.syncLogs ?? []).slice(-20).reverse().map(log => ({
+          startedAt: new Date(log.startedAt).toISOString(), status: log.status,
+          accepted: log.accepted, rejected: log.rejected
+        }));
+        return response({ recent });
+      }
       if (request.method === "POST" && path === "devices/pairing-code") {
         const user = await this.sessionUser(request, db);
         const b = await body(request), demo = b.demo === true;
@@ -240,7 +273,7 @@ export class SafeFamState {
         delete db.pairCodes[key];
         if (pairing.demo) user.demoUsedAt = Date.now();
         const token = randomHex(32), id = crypto.randomUUID();
-        db.devices[id] = { id, userId: user.id, owner: user.username, name: b.name.trim(), model: b.model.trim(), androidVersion: b.androidVersion, tokenHash: await digest(token), demo: pairing.demo, consents: {}, records: [], seenIds: [], batches: [], lastSeenAt: Date.now() };
+        db.devices[id] = { id, userId: user.id, owner: user.username, name: b.name.trim(), model: b.model.trim(), androidVersion: b.androidVersion, tokenHash: await digest(token), demo: pairing.demo, consents: {}, records: [], seenIds: [], batches: [], syncLogs: [], lastSeenAt: Date.now() };
         await this.state.storage.put("state", db);
         return response({ deviceId: id, token, demo: pairing.demo, owner: user.username }, 201);
       }
@@ -281,12 +314,19 @@ export class SafeFamState {
         }
         if (request.method === "POST" && path === "agent/sync") {
           const b = await body(request);
+          const syncStartedAt = Date.now();
+          device.syncLogs ??= [];
           if (!validUuid(b.batchId) || (b.locations !== undefined && !Array.isArray(b.locations)) || (b.events !== undefined && !Array.isArray(b.events)))
             throw new HttpError(400, "Invalid sync batch");
           const locations = (b.locations ?? []) as Record<string, unknown>[];
           const events = (b.events ?? []) as Record<string, unknown>[];
           if (locations.length > 200 || events.length > 200) throw new HttpError(400, "Sync batch is too large");
-          if (device.batches.includes(b.batchId)) return response({ accepted: 0, duplicates: locations.length + events.length, rejected: 0, invalid: [], replayed: true });
+          if (device.batches.includes(b.batchId)) {
+            device.syncLogs.push({ status: "replayed", accepted: 0, rejected: 0, startedAt: syncStartedAt, finishedAt: Date.now() });
+            device.syncLogs = device.syncLogs.slice(-50);
+            await this.state.storage.put("state", db);
+            return response({ accepted: 0, duplicates: locations.length + events.length, rejected: 0, invalid: [], replayed: true });
+          }
           const start = device.demoStartedAt ?? 0, end = device.demoEndsAt ?? 0;
           const uploadOpen = end > 0 && Date.now() <= end + UPLOAD_GRACE_MS;
           let accepted = 0, rejected = 0, duplicates = 0;
@@ -310,6 +350,11 @@ export class SafeFamState {
           device.records = device.records.slice(-500); device.seenIds = device.seenIds.slice(-1000);
           device.batches.push(b.batchId); device.batches = device.batches.slice(-100);
           device.lastSyncAt = Date.now();
+          device.syncLogs.push({
+            status: rejected === 0 ? "accepted" : accepted > 0 ? "partial" : "rejected",
+            accepted, rejected, startedAt: syncStartedAt, finishedAt: Date.now()
+          });
+          device.syncLogs = device.syncLogs.slice(-50);
           await this.state.storage.put("state", db);
           return response({ accepted, duplicates, rejected, invalid: [], replayed: false });
         }
