@@ -62,6 +62,10 @@ class EmergencyLocationService : Service() {
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         if (intent?.action == ACTION_STOP) {
+            getSharedPreferences("agent", MODE_PRIVATE).edit()
+                .putBoolean("location_consent", false)
+                .putBoolean("location_revoke_pending", true)
+                .remove("pending_location_batch").apply()
             disableStandby()
             return START_NOT_STICKY
         }
@@ -93,6 +97,8 @@ class EmergencyLocationService : Service() {
                         locationEnabled = allowed
                         emergencyMode = allowed && active
                         if (!allowed) {
+                            getSharedPreferences("agent", MODE_PRIVATE).edit()
+                                .putBoolean("location_consent", false).remove("pending_location_batch").apply()
                             disableStandby()
                             return@post
                         }
