@@ -18,6 +18,11 @@
   "previews": {
     "services": [
       { "binding": "USER_MANAGER", "service": "safefam-user-manager-preview" }
-    ]
+    ],
+    "durable_objects": {
+      "bindings": [
+        { "name": "STATE", "class_name": "SafeFamState" }
+      ]
+    }
   }
 }
