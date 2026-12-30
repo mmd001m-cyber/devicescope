@@ -45,11 +45,15 @@ class MainActivity : Activity() {
         root.addView(Button(this).apply {
             text = "قطع اتصال این دستگاه"
             setOnClickListener {
-                WorkManager.getInstance(this@MainActivity).cancelUniqueWork("devicescope-agent")
-                SecureStore.clear(this@MainActivity)
-                prefs.edit().clear().apply()
-                consent.isChecked = false
-                refreshStatus()
+                if (SecureStore.read(this@MainActivity) == null) {
+                    status.text = "این دستگاه متصل نیست."
+                } else {
+                    prefs.edit().putBoolean("activity_consent", false)
+                        .putBoolean("revoke_pending", true).putBoolean("unpair_pending", true).apply()
+                    consent.isChecked = false
+                    scheduleWorker()
+                    status.text = "جمع‌آوری محلی متوقف شد؛ ابطال توکن سرور پس از اتصال شبکه تکمیل می‌شود."
+                }
             }
         })
         setContentView(root)
