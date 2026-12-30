@@ -5,7 +5,7 @@ on:
       - "android/**"
       - ".github/workflows/android-agent.yml"
   push:
-    branches: [work/auth-flow-hardening]
+    branches: [main, work/auth-flow-hardening, work/complete-location-commerce-connectors-device-qa]
     paths:
       - "android/**"
       - ".github/workflows/android-agent.yml"
