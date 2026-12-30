@@ -35,8 +35,14 @@ jobs:
         if: matrix.directory == 'cloudflare/safefam-api'
         env:
           PREVIEW_URL: https://work-auth-flow-hardening-safefam-staging.14aug1995.workers.dev
+          PREVIEW_VERSION_URL: https://956f7408-safefam-staging.14aug1995.workers.dev
         run: |
           set -euo pipefail
+          for url in "${PREVIEW_URL}" "${PREVIEW_VERSION_URL}"; do
+            status=$(curl -sS -o "${RUNNER_TEMP}/health-body" -w '%{http_code}' "${url}/api/v1/health")
+            echo "Health probe: ${url} => HTTP ${status}"
+            if [ "$status" != "200" ]; then cat "${RUNNER_TEMP}/health-body"; fi
+          done
           username="ci_${GITHUB_RUN_ID}"
           password="DeviceScope-Smoke-${GITHUB_RUN_ID}!"
           cookie_jar="${RUNNER_TEMP}/devicescope-preview-cookies"
