@@ -14,5 +14,10 @@
   ],
   "migrations": [
     { "tag": "v1", "new_sqlite_classes": ["SafeFamState"] }
-  ]
+  ],
+  "previews": {
+    "services": [
+      { "binding": "USER_MANAGER", "service": "safefam-user-manager-preview" }
+    ]
+  }
 }
