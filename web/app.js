@@ -63,3 +63,107 @@ async function refreshTheftDevices(){const s=document.getElementById('theftStatu
 async function declareTheft(){const id=document.getElementById('theftDevice').value,s=document.getElementById('theftStatus');if(!id){s.textContent='ابتدا یک دستگاه انتخاب کنید.';return}if(!confirm('اعلام سرقت برای این دستگاه ثبت شود؟'))return;s.textContent='در حال ثبت درخواست اضطراری…';try{const d=await apiRequest('/devices/'+id+'/emergency',{method:'POST',body:JSON.stringify({reason:'theft_reported_from_owner_panel'})});s.textContent='درخواست اضطراری در سرور ثبت شد: '+faDate(d.requestedAt)+'. صف درخواست ثبت شده است؛ دریافت و اجرای آن به پشتیبانی نسخه Android از polling نیاز دارد.';await loadTheftReport()}catch(e){s.textContent='ثبت درخواست ناموفق بود: '+e.message}}
 async function stopTheft(){const id=document.getElementById('theftDevice').value,s=document.getElementById('theftStatus');if(!id){s.textContent='ابتدا یک دستگاه انتخاب کنید.';return}if(!confirm('حالت اضطراری این دستگاه متوقف شود؟'))return;s.textContent='در حال ارسال فرمان توقف…';try{const d=await apiRequest('/devices/'+id+'/emergency/stop',{method:'POST',body:'{}'});s.textContent='درخواست توقف در سرور ثبت شد: '+faDate(d.stoppedAt)+'. دستگاه با همگام‌سازی بعدی وضعیت غیرفعال را دریافت می‌کند.';await loadTheftReport()}catch(e){s.textContent='توقف حالت اضطراری ناموفق بود: '+e.message}}
 async function loadTheftReport(){const id=document.getElementById('theftDevice').value,s=document.getElementById('theftStatus');if(!id){s.textContent='ابتدا دستگاه را انتخاب کنید.';return}s.textContent='در حال دریافت گزارش…';try{const d=await apiRequest('/devices/'+id+'/emergency-report');document.getElementById('theftLastSeen').textContent=faDate(d.lastSeenAt);document.getElementById('theftLastSync').textContent=faDate(d.lastSyncAt);const loc=d.lastLocation;document.getElementById('theftLocation').textContent=loc?Number(loc.latitude).toFixed(5)+', '+Number(loc.longitude).toFixed(5):'موجود نیست';const map=document.getElementById('theftMap');map.innerHTML='';if(loc){const a=document.createElement('a');a.href='https://www.google.com/maps?q='+encodeURIComponent(loc.latitude+','+loc.longitude);a.target='_blank';a.rel='noopener noreferrer';a.textContent='بازکردن آخرین موقعیت در نقشه · دقت '+(loc.accuracyM??'نامشخص')+' متر';map.append(a)}else map.textContent='هنوز هیچ موقعیت معتبری از دستگاه دریافت نشده است.';const list=document.getElementById('theftLocations');list.innerHTML='';(d.locations||[]).slice().reverse().forEach(x=>{const p=document.createElement('p');p.textContent=faDate(x.recordedAt)+' · '+x.latitude+', '+x.longitude+' · دقت '+(x.accuracyM??'—')+' متر';list.append(p)});const events=document.getElementById('theftEvents');events.innerHTML='';(d.events||[]).slice().reverse().forEach(x=>{const p=document.createElement('p');p.textContent=faDate(x.occurredAt)+' · '+x.type;events.append(p)});if(!(d.events||[]).length)events.textContent='رویداد ثبت‌شده‌ای موجود نیست.';s.textContent=d.emergencyMode?'حالت اضطراری برای این دستگاه ثبت شده است.':'گزارش دریافت شد؛ حالت اضطراری فعال نیست.'}catch(e){s.textContent='دریافت گزارش ناموفق بود: '+e.message}}
+
+
+// Live commerce and support UI. All customer-visible records come from the authenticated API.
+function commerceNode(tag, text, cls) {
+  const node = document.createElement(tag);
+  if (text !== undefined) node.textContent = text;
+  if (cls) node.className = cls;
+  return node;
+}
+function commerceField(labelText, type, placeholder) {
+  const wrap = commerceNode("label", labelText, "commerce-field");
+  const input = document.createElement(type === "textarea" ? "textarea" : "input");
+  if (type !== "textarea") input.type = type;
+  if (placeholder) input.placeholder = placeholder;
+  input.className = "field";
+  wrap.append(input);
+  return { wrap, input };
+}
+function replaceCommercePage(id, title) {
+  const root = document.getElementById(id);
+  if (!root) return null;
+  root.replaceChildren(commerceNode("h2", title));
+  return root;
+}
+function installCommerceUi() {
+  const buy = replaceCommercePage("buy", "خرید و صدور لایسنس");
+  if (buy) {
+    buy.append(commerceNode("p", "سفارش با قیمت‌گذاری مدیر ثبت می‌شود. پس از دریافت پیش‌فاکتور، شناسه تراکنش بانکی را وارد کنید؛ لایسنس فقط پس از بررسی انسانی صادر می‌شود.", "muted"));
+    const plan = document.createElement("select"); plan.className = "field";
+    [["starter","پایه"],["professional","حرفه‌ای"],["complete","کامل"]].forEach(([v,t]) => { const o=document.createElement("option");o.value=v;o.textContent=t;plan.append(o); });
+    const seats = document.createElement("input"); seats.type="number"; seats.min="1"; seats.max="50"; seats.value="1"; seats.className="field";
+    const term = document.createElement("select"); term.className="field";
+    [30,90,180,365].forEach(v=>{const o=document.createElement("option");o.value=String(v);o.textContent=v+" روز";term.append(o)});
+    const create = commerceNode("button","ثبت سفارش");
+    create.addEventListener("click", async()=>{try{const d=await apiRequest("/orders",{method:"POST",body:JSON.stringify({planId:plan.value,seats:Number(seats.value),termDays:Number(term.value)})});alert("سفارش ثبت شد: "+d.order.id);showPage("orders");loadOrders()}catch(e){alert("ثبت سفارش ناموفق: "+e.message)}});
+    buy.append(commerceNode("label","نوع لایسنس"),plan,commerceNode("label","تعداد دستگاه"),seats,commerceNode("label","مدت"),term,create);
+  }
+  const orders = replaceCommercePage("orders", "سفارش‌ها و پرداخت");
+  if (orders) {
+    orders.append(commerceNode("p","وضعیت و مبلغ هر سفارش از سرور دریافت می‌شود. ارسال رسید فقط با شناسه تراکنش بانکی انجام می‌شود؛ تصویر رسید در این نسخه بارگذاری یا ذخیره نمی‌شود.","muted"));
+    const list=commerceNode("div");list.id="liveOrderList";orders.append(list);
+    const refresh=commerceNode("button","به‌روزرسانی سفارش‌ها");refresh.addEventListener("click",loadOrders);orders.append(refresh);
+  }
+  const licenses = document.getElementById("licenses");
+  if (licenses) {
+    licenses.replaceChildren(commerceNode("h2","لایسنس‌های حساب"));
+    const code=commerceField("کد لایسنس","text","شناسه.امضای ۶۴ رقمی");
+    const redeem=commerceNode("button","فعال‌سازی لایسنس");
+    redeem.addEventListener("click",async()=>{try{const d=await apiRequest("/licenses/redeem",{method:"POST",body:JSON.stringify({code:code.input.value.trim()})});alert("لایسنس فعال شد تا "+faDate(d.expiresAt));code.input.value="";loadLicenses()}catch(e){alert("فعال‌سازی ناموفق: "+e.message)}});
+    const list=commerceNode("div");list.id="liveLicenseList";
+    licenses.append(code.wrap,redeem,list);
+  }
+  const support=replaceCommercePage("support","پشتیبانی واقعی");
+  if (support) {
+    support.append(commerceNode("p","پیام شما فقط پس از فشردن ارسال ثبت می‌شود و در صورت پیکربندی، اعلان آن به بات رسمی مدیر ارسال خواهد شد.","muted"));
+    const subject=commerceField("موضوع","text","موضوع درخواست");
+    const message=commerceField("پیام","textarea","شرح درخواست (حداقل ۱۰ نویسه)");
+    const send=commerceNode("button","ارسال درخواست پشتیبانی");
+    send.addEventListener("click",async()=>{try{await apiRequest("/support/tickets",{method:"POST",body:JSON.stringify({subject:subject.input.value,message:message.input.value})});subject.input.value="";message.input.value="";loadSupportTickets();alert("درخواست پشتیبانی ثبت شد.")}catch(e){alert("ارسال ناموفق: "+e.message)}});
+    const list=commerceNode("div");list.id="liveSupportTickets";
+    support.append(subject.wrap,message.wrap,send,commerceNode("h3","درخواست‌های من"),list);
+  }
+  const originalShowPage=window.showPage;
+  if (typeof originalShowPage==="function" && !window.__commerceShowPageWrapped) {
+    window.showPage=function(id,btn){originalShowPage(id,btn);if(id==="orders")loadOrders();if(id==="licenses")loadLicenses();if(id==="support")loadSupportTickets()};
+    window.__commerceShowPageWrapped=true;
+  }
+}
+async function loadOrders() {
+  const root=document.getElementById("liveOrderList");if(!root)return;root.textContent="در حال دریافت سفارش‌ها…";
+  try{
+    const rows=await apiRequest("/orders");root.replaceChildren();
+    if(!rows.length){root.textContent="هنوز سفارشی ثبت نشده است.";return}
+    rows.forEach(order=>{
+      const card=commerceNode("section",undefined,"card");
+      card.append(commerceNode("b","سفارش "+order.id));
+      card.append(commerceNode("p","پکیج "+order.planId+" · "+order.seats+" دستگاه · "+order.termDays+" روز"));
+      card.append(commerceNode("p","وضعیت: "+order.status));
+      if(order.amountMinor!==undefined)card.append(commerceNode("p","مبلغ: "+order.amountMinor+" "+order.currency));
+      if(order.status==="awaiting_quote")card.append(commerceNode("p","در انتظار تعیین قیمت توسط مدیریت."));
+      if(order.status==="awaiting_payment"){
+        const ref=commerceField("شناسه تراکنش بانکی","text","شماره پیگیری یا مرجع پرداخت");
+        const submit=commerceNode("button","ثبت پرداخت برای بررسی");
+        submit.addEventListener("click",async()=>{try{await apiRequest("/orders/"+order.id+"/payment",{method:"POST",body:JSON.stringify({reference:ref.input.value})});loadOrders();alert("پرداخت برای بررسی ارسال شد.")}catch(e){alert("ثبت پرداخت ناموفق: "+e.message)}});
+        card.append(ref.wrap,submit);
+      }
+      if(order.status==="approved")card.append(commerceNode("p","لایسنس صادر شده است. کد فعال‌سازی را از پیام مدیریت یا بخش پشتیبانی دریافت کنید."));
+      root.append(card);
+    });
+  }catch(e){root.textContent="خطا: "+e.message}
+}
+async function loadLicenses() {
+  const root=document.getElementById("liveLicenseList");if(!root)return;root.textContent="در حال دریافت…";
+  try{const rows=await apiRequest("/licenses");root.replaceChildren();if(!rows.length){root.textContent="لایسنسی برای این حساب ثبت نشده است.";return}
+    rows.forEach(l=>root.append(commerceNode("p",l.planId+" · "+l.seats+" دستگاه · تا "+faDate(l.expiresAt)+" · "+(l.active?"فعال":"منقضی"))));
+  }catch(e){root.textContent="خطا: "+e.message}
+}
+async function loadSupportTickets() {
+  const root=document.getElementById("liveSupportTickets");if(!root)return;root.textContent="در حال دریافت…";
+  try{const rows=await apiRequest("/support/tickets");root.replaceChildren();if(!rows.length){root.textContent="هنوز درخواستی ثبت نشده است.";return}
+    rows.forEach(t=>{const card=commerceNode("section",undefined,"card");card.append(commerceNode("b",t.subject),commerceNode("p",t.message),commerceNode("small",t.status+" · "+faDate(t.createdAt)));if(t.reply)card.append(commerceNode("p","پاسخ پشتیبانی: "+t.reply));root.append(card)});
+  }catch(e){root.textContent="خطا: "+e.message}
+}
+window.addEventListener("load",()=>{installCommerceUi()});
