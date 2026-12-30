@@ -18,8 +18,9 @@ type Session = { userId: string; expiresAt: number };
 type PairCode = { userId: string; demo: boolean; expiresAt: number };
 type Consent = { granted: boolean; decidedAt: number; noticeVersion: string };
 type DeviceRecord = { id: string; userId: string; owner: string; name: string; model: string; androidVersion: string; tokenHash: string; demo: boolean; demoStartedAt?: number; demoEndsAt?: number; consents: Record<string, Consent>; records: Array<Record<string, unknown>>; seenIds: string[]; batches: string[]; lastSeenAt: number; lastSyncAt?: number };
-type Store = { users: Record<string, User>; sessions: Record<string, Session>; pairCodes: Record<string, PairCode>; devices: Record<string, DeviceRecord>; rates: Record<string, number[]> };
-const EMPTY: Store = { users: {}, sessions: {}, pairCodes: {}, devices: {}, rates: {} };
+type RecoveryOperation = { userId: string; username: string; passwordFingerprint: string; recoveryCodeFingerprint: string; recoveryCodes: string[]; status: "finalizing" | "finalized"; createdAt: number };
+type Store = { users: Record<string, User>; sessions: Record<string, Session>; pairCodes: Record<string, PairCode>; devices: Record<string, DeviceRecord>; rates: Record<string, number[]>; recoveryOperations: Record<string, RecoveryOperation> };
+const EMPTY: Store = { users: {}, sessions: {}, pairCodes: {}, devices: {}, rates: {}, recoveryOperations: {} };
 const encoder = new TextEncoder();
 const JSON_HEADERS = { "content-type": "application/json; charset=utf-8", "cache-control": "no-store", "x-content-type-options": "nosniff" };
 const API_BASE = "/api/v1/";
@@ -80,6 +81,7 @@ function prune(db: Store): void {
   for (const [k, p] of Object.entries(db.pairCodes)) if (p.expiresAt <= now) delete db.pairCodes[k];
   for (const [k, times] of Object.entries(db.rates)) { const recent = times.filter(t => now - t < 60 * 60 * 1000); if (recent.length) db.rates[k] = recent; else delete db.rates[k]; }
   for (const d of Object.values(db.devices)) if (d.demoEndsAt && now > d.demoEndsAt + RETENTION_MS && d.records.length) d.records = [];
+  for (const [id, operation] of Object.entries(db.recoveryOperations ?? {})) if (operation.status === "finalized" && operation.createdAt + 24 * 60 * 60 * 1000 <= now) delete db.recoveryOperations[id];
 }
 async function userManager(env: Env, path: string, payload: Record<string, unknown>): Promise<Record<string, any>> {
   const result = await env.USER_MANAGER.fetch(new Request("https://user-manager.internal/" + path, {
@@ -93,7 +95,7 @@ async function userManager(env: Env, path: string, payload: Record<string, unkno
   if (!result.ok) throw new HttpError(result.status, parsed.message || "User management request failed");
   const data = parsed.data ?? parsed;
   if (!data || typeof data !== "object" || Array.isArray(data)) throw new HttpError(502, "User management service returned an invalid payload");
-  if (path === "issue" || path === "rotate") {
+  if (path === "issue" || (path === "prepare" && data.status === "prepared")) {
     const codes = data.recoveryCodes;
     if (!Array.isArray(codes) || codes.length !== 2 || codes.some(code => typeof code !== "string" || !/^[a-f0-9]{64}$/i.test(code)) || codes[0] === codes[1])
       throw new HttpError(502, "User management service returned invalid recovery credentials");
@@ -108,7 +110,8 @@ export class SafeFamState {
     return this.state.blockConcurrencyWhile(() => this.handle(request));
   }
   private async handle(request: Request): Promise<Response> {
-    let db = (await this.state.storage.get<Store>("state")) ?? structuredClone(EMPTY);
+    let db = { ...structuredClone(EMPTY), ...((await this.state.storage.get<Store>("state")) ?? {}) };
+    db.recoveryOperations ??= {};
     prune(db);
     const url = new URL(request.url);
     const path = url.pathname.startsWith(API_BASE) ? url.pathname.slice(API_BASE.length) : url.pathname;
@@ -153,20 +156,43 @@ export class SafeFamState {
       if (request.method === "POST" && path === "auth/recover") {
         hit(db, "recover:" + ip, 10, 15 * 60 * 1000);
         const b = await body(request), username = typeof b.username === "string" ? b.username.toLowerCase() : "";
-        if (!validUsername(username) || typeof b.recoveryCode !== "string" || !/^[a-f0-9]{64}$/i.test(b.recoveryCode) || !validPassword(b.newPassword))
+        if (!validUsername(username) || typeof b.recoveryCode !== "string" || !/^[a-f0-9]{64}$/i.test(b.recoveryCode) ||
+            !validPassword(b.newPassword) || !validUuid(b.operationId))
           throw new HttpError(400, "Invalid recovery details");
         const user = db.users[username];
         if (!user) throw new HttpError(401, "Wrong username or recovery code");
-        const rotated = await userManager(this.env, "rotate", { accountId: user.id, username, recoveryCode: b.recoveryCode });
-        const recoveryCodes = rotated.recoveryCodes as string[];
+        const operationId = b.operationId;
+        const passwordFingerprint = await digest(b.newPassword as string);
+        const recoveryCodeFingerprint = await digest(b.recoveryCode);
+        const existing = db.recoveryOperations[operationId];
+        if (existing) {
+          if (existing.userId !== user.id || existing.username !== username ||
+              existing.passwordFingerprint !== passwordFingerprint || existing.recoveryCodeFingerprint !== recoveryCodeFingerprint)
+            throw new HttpError(409, "Recovery operation does not match the original request");
+          if (existing.status === "finalizing") {
+            await userManager(this.env, "finalize", { accountId: user.id, username, operationId });
+            existing.status = "finalized";
+            await this.state.storage.put("state", db);
+          }
+          return response({ username, recoveryCodes: existing.recoveryCodes, recovered: true });
+        }
+        const prepared = await userManager(this.env, "prepare", { accountId: user.id, username, operationId, recoveryCode: b.recoveryCode });
+        if (prepared.status !== "prepared" || !Array.isArray(prepared.recoveryCodes))
+          throw new HttpError(502, "User management service did not prepare recovery credentials");
+        const recoveryCodes = prepared.recoveryCodes as string[];
         const salt = crypto.getRandomValues(new Uint8Array(16));
         user.salt = b64(salt);
         user.passwordHash = await passwordHash(b.newPassword as string, salt);
         for (const [key, session] of Object.entries(db.sessions)) if (session.userId === user.id) delete db.sessions[key];
-        const token = randomHex(32), ttl = 7 * 86400000;
-        db.sessions[await digest(token)] = { userId: user.id, expiresAt: Date.now() + ttl };
+        db.recoveryOperations[operationId] = {
+          userId: user.id, username, passwordFingerprint, recoveryCodeFingerprint,
+          recoveryCodes, status: "finalizing", createdAt: Date.now()
+        };
         await this.state.storage.put("state", db);
-        return response({ username, recoveryCodes }, 200, { "set-cookie": `ds_session=${token}; HttpOnly; Secure; SameSite=Strict; Path=/api/v1; Max-Age=604800` });
+        await userManager(this.env, "finalize", { accountId: user.id, username, operationId });
+        db.recoveryOperations[operationId].status = "finalized";
+        await this.state.storage.put("state", db);
+        return response({ username, recoveryCodes, recovered: true });
       }
       if (request.method === "POST" && path === "auth/logout-all") {
         const user = await this.sessionUser(request, db);
