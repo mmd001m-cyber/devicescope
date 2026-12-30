@@ -311,6 +311,7 @@ export class SafeFamState {
       throw new HttpError(404, "The requested API route does not exist.");
     } catch (e) {
       if (e instanceof HttpError) { await this.state.storage.put("state", db); return errorResponse(e.status, e.message); }
+      console.error("SafeFam API internal error", e instanceof Error ? { name: e.name, message: e.message } : String(e));
       return errorResponse(500, "Internal server error");
     }
   }
