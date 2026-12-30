@@ -36,12 +36,11 @@ class AgentWorker(context: Context, params: WorkerParameters) : CoroutineWorker(
             val settings = Api.request("agent/settings", token = token)
             if (!settings.optBoolean("activityEnabled", false)) prefs.edit().putBoolean("activity_consent", false).apply()
             if (!settings.optBoolean("locationEnabled", false)) {
-                prefs.edit().putBoolean("location_consent", false).apply()
+                prefs.edit().putBoolean("location_consent", false).putBoolean("location_standby", false).apply()
                 LocationTrackingService.stop(applicationContext)
             }
             if (!settings.optBoolean("emergencyMode", false)) {
                 prefs.edit().putBoolean("emergency_received", false).remove("emergency_received_at").apply()
-                LocationTrackingService.stop(applicationContext)
             }
             if (prefs.getBoolean("activity_consent", false) && !UsageAccess.granted(applicationContext)) {
                 Api.request("agent/consent", "POST", token, JSONObject()
@@ -53,14 +52,10 @@ class AgentWorker(context: Context, params: WorkerParameters) : CoroutineWorker(
                 Api.request("agent/consent", "POST", token, JSONObject()
                     .put("feature", "location").put("granted", false)
                     .put("noticeVersion", "2026-12-30").put("source", "on_device"))
-                prefs.edit().putBoolean("location_consent", false).apply()
+                prefs.edit().putBoolean("location_consent", false).putBoolean("location_standby", false).apply()
                 LocationTrackingService.stop(applicationContext)
             }
             pollCommands(token)
-            if (prefs.getBoolean("emergency_received", false) &&
-                prefs.getBoolean("location_consent", false) && LocationAccess.granted(applicationContext)) {
-                LocationTrackingService.start(applicationContext)
-            }
             if (prefs.getBoolean("activity_consent", false) && UsageAccess.granted(applicationContext)) syncUsage(token, prefs)
             Result.success()
         } catch (_: Exception) { Result.retry() }
@@ -74,7 +69,8 @@ class AgentWorker(context: Context, params: WorkerParameters) : CoroutineWorker(
             if (command.optString("type") == "emergency_mode") {
                 val prefs = applicationContext.getSharedPreferences("agent", Context.MODE_PRIVATE)
                 if (!command.optBoolean("locationAllowed", false) ||
-                    !prefs.getBoolean("location_consent", false) || !LocationAccess.granted(applicationContext)) {
+                    !prefs.getBoolean("location_consent", false) || !prefs.getBoolean("location_standby", false) ||
+                    !LocationAccess.granted(applicationContext)) {
                     // Do not acknowledge a location command when the owner has not granted
                     // the required Android permissions and separate in-app consent.
                     continue
