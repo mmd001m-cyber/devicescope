@@ -98,7 +98,7 @@ async function userManager(env: Env, path: string, payload: Record<string, unkno
   if (!data || typeof data !== "object" || Array.isArray(data)) throw new HttpError(502, "User management service returned an invalid payload");
   if (path === "issue" || (path === "prepare" && data.status === "prepared")) {
     const codes = data.recoveryCodes;
-    if (!Array.isArray(codes) || codes.length !== 2 || codes.some(code => typeof code !== "string" || !/^[a-f0-9]{64}$/i.test(code)) || codes[0] === codes[1])
+    if (!Array.isArray(codes) || codes.length !== 1 || codes.some(code => typeof code !== "string" || !/^[a-f0-9]{64}$/i.test(code)))
       throw new HttpError(502, "User management service returned invalid recovery credentials");
   }
   return data;
