@@ -92,7 +92,7 @@ test("committed recovery remains finalizable after the original reservation TTL"
   }
 });
 
-test("prepared reservation still expires if it was never committed", async () => {
+test("uncommitted reservation expires and allows a fresh retry", async () => {
   const h = harness();
   const issued = await h.call("issue", account);
   const code = (await issued.json() as any).data.recoveryCodes[0];
@@ -101,7 +101,8 @@ test("prepared reservation still expires if it was never committed", async () =>
   try {
     Date.now = () => originalNow() + 25 * 60 * 60 * 1000;
     const retry = await h.call("prepare", { ...account, operationId: op1, recoveryCode: code });
-    assert.equal(retry.status, 401);
+    assert.equal(retry.status, 200);
+    assert.equal((await retry.json() as any).data.status, "prepared");
   } finally {
     Date.now = originalNow;
   }
