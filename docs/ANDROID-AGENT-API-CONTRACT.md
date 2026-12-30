@@ -51,7 +51,7 @@ Existing event types `screen_on`, `screen_off`, `boot`, and `permission_changed`
 - Android polls `GET /agent/commands` using its device token. An unacknowledged emergency request is returned as `type: "emergency_mode"`, with a unique command `id` and `locationAllowed`.
 - `locationAllowed` is true only when location consent is still active. Emergency mode must never bypass revoked consent or Android OS permission checks.
 - After receiving and persisting the command locally, Android acknowledges it using `POST /agent/commands/ack` with `{ "commandId": "<id>" }`. Acknowledgement means received, not that location collection or any other operation has completed.
-- The client should use WorkManager with network constraints and bounded backoff. Do not implement covert camera, microphone, screen capture, or messaging access.
+- To disconnect a device, send `POST /agent/unpair` with the device token. The server marks it revoked, invalidates the token, clears active consent, and cancels pending emergency state. The Android client must stop local collection immediately and retry server revocation while offline until it succeeds.\n- The client should use WorkManager with network constraints and bounded backoff. Do not implement covert camera, microphone, screen capture, or messaging access.
 
 ## Current implementation boundaries
 
