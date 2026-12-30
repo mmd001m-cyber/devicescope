@@ -81,8 +81,7 @@ class AgentWorker(context: Context, params: WorkerParameters) : CoroutineWorker(
                 }
                 prefs.edit().putBoolean("emergency_received", true)
                     .putString("emergency_received_at", command.optString("createdAt")).apply()
-                LocationTrackingService.start(applicationContext)
-                Api.request("agent/commands/ack", "POST", token, JSONObject().put("commandId", command.getString("id")))
+                LocationTrackingService.start(applicationContext, command.getString("id"))
             }
         }
     }
