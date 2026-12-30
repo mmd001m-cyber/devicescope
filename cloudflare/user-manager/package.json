@@ -3,7 +3,7 @@
   "private": true,
   "version": "1.0.0",
   "devDependencies": {
-    "wrangler": "^4.0.0",
+    "wrangler": "^4.135.0",
     "tsx": "^4.20.6"
   },
   "scripts": {
