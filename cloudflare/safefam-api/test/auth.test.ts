@@ -59,7 +59,7 @@ function harness(options: { malformedIssue?: boolean; failFinalizeOnce?: boolean
   } } };
   const worker = new SafeFamState(state as any, env as any);
   const call = (path: string, body?: unknown, cookie?: string) => worker.fetch(new Request("https://unit.test/api/v1/" + path, {
-    method: path === "auth/me" || path === "health" || path === "devices" || path === "agent/commands" || /^devices\/[^/]+\/(permissions|sync-status)$/.test(path) ? "GET" : "POST",
+    method: path === "auth/me" || path === "health" || path === "devices" || path === "agent/commands" || /^devices\/[^/]+\/(permissions|sync-status|emergency-report)$/.test(path) ? "GET" : "POST",
     headers: { "x-requested-with": "devicescope", ...(body === undefined ? {} : { "content-type": "application/json" }), ...(cookie?.startsWith("Bearer ") ? { authorization: cookie } : cookie ? { cookie } : {}) },
     ...(body === undefined ? {} : { body: JSON.stringify(body) })
   }));
