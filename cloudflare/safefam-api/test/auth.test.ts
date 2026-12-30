@@ -247,7 +247,7 @@ test("device consent enables privacy-minimized app usage sync and emergency poll
   assert.equal(revoked.status, 200);
   const report = await h.call(`devices/${device.deviceId}/emergency-report`, undefined, cookie);
   assert.equal(report.status, 200);
-  assert.equal((await report.json() as any).data.events.length, 0, "activity records are deleted when activity consent is revoked");
+  assert.equal((await report.json() as any).data.events.length, 1, "previously collected records remain subject to the 30-day retention policy");
 
   const afterRevocation = await h.call("agent/sync", {
     batchId: "623e4567-e89b-42d3-a456-426614174000",
