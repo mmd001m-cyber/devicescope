@@ -75,7 +75,7 @@ jobs:
             await page.waitForFunction(() => !document.querySelector('#recovery')?.classList.contains('hide'));
             recoveryCode = await page.locator('#codeA').inputValue();
             assert.match(recoveryCode, /^[a-f0-9]{64}$/i, 'Registration must return a 64-character recovery code');
-            assert.match(await page.locator('#codeB').inputValue(), /^[a-f0-9]{64}$/i);
+            assert.equal(await page.locator('#codeB').count(), 0, 'Registration must show exactly one recovery code');
             await page.locator('#saved').check();
             await page.getByRole('button', { name: 'تکمیل ثبت‌نام' }).click();
             await page.waitForFunction(() => document.querySelector('#dashboard')?.classList.contains('active'));
@@ -153,7 +153,7 @@ jobs:
             assert.equal(health.status, 200, 'User Manager health endpoint must return HTTP 200');
             assert.equal(health.body.data?.userManager, true, 'User Manager dependency must be healthy');
 
-            console.log('PASS: panel load, account registration, recovery codes, pairing, device list, permissions, sync rejection, account recovery and login.');
+            console.log('PASS: panel load, account registration, single recovery code, pairing, device list, permissions, sync rejection, account recovery and login.');
           } finally {
             await browser.close();
           }
