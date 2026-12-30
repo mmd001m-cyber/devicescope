@@ -1,0 +1,124 @@
+name: Panel Preview E2E
+
+on:
+  pull_request:
+    branches:
+      - main
+    paths:
+      - "web/**"
+      - ".github/workflows/panel-preview-e2e.yml"
+
+jobs:
+  panel-preview-e2e:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Install browser test runner
+        run: |
+          mkdir -p /tmp/panel-e2e
+          cd /tmp/panel-e2e
+          npm init -y
+          npm install playwright
+          npx playwright install --with-deps chromium
+      - name: Register, pair device, inspect panel, recover and log in
+        env:
+          PANEL_PREVIEW_URL: https://ff4e7b0c.devicescope-panel.pages.dev
+        run: |
+          cd /tmp/panel-e2e
+          node --input-type=module <<'NODE'
+          import assert from 'node:assert/strict';
+          import { chromium } from 'playwright';
+
+          const browser = await chromium.launch({ headless: true });
+          const page = await browser.newPage();
+          page.setDefaultTimeout(30000);
+          const username = 'e2e_' + Date.now().toString(36);
+          const password = 'DeviceScope-Preview-' + Date.now() + '!';
+          let recoveryCode = '';
+
+          try {
+            const response = await page.goto(process.env.PANEL_PREVIEW_URL, { waitUntil: 'domcontentloaded' });
+            assert.equal(response?.status(), 200, 'Panel preview must return HTTP 200');
+
+            await page.getByRole('button', { name: 'ایجاد حساب کاربری' }).first().click();
+            await page.locator('#regname').fill(username);
+            await page.locator('#pass1').fill(password);
+            await page.locator('#pass2').fill(password);
+            await page.getByRole('button', { name: 'دریافت کد بازیابی اکانت' }).click();
+            await page.waitForFunction(() => !document.querySelector('#recovery')?.classList.contains('hide'));
+            recoveryCode = await page.locator('#codeA').inputValue();
+            assert.match(recoveryCode, /^[a-f0-9]{64}$/i, 'Registration must return a 64-character recovery code');
+            assert.match(await page.locator('#codeB').inputValue(), /^[a-f0-9]{64}$/i);
+            await page.locator('#saved').check();
+            await page.getByRole('button', { name: 'تکمیل ثبت‌نام' }).click();
+            await page.waitForFunction(() => document.querySelector('#dashboard')?.classList.contains('active'));
+
+            await page.getByRole('button', { name: 'دستگاه‌ها و گزارش‌ها' }).click();
+            await page.waitForFunction(() => document.querySelector('#workspace')?.classList.contains('active') && document.querySelector('#devices')?.classList.contains('active'));
+            await page.locator('#devices button').filter({ hasText: 'به‌روزرسانی' }).click();
+            await page.waitForFunction(() => document.querySelector('#deviceList')?.textContent.includes('دستگاهی متصل نیست.'));
+
+            await page.getByRole('button', { name: 'ساخت کد اتصال' }).click();
+            await page.waitForFunction(() => /[A-F0-9]{12}/.test(document.querySelector('#pairingResult')?.textContent || ''));
+            const pairingText = await page.locator('#pairingResult').textContent();
+            const pairingCode = pairingText.match(/[A-F0-9]{12}/)?.[0];
+            assert.ok(pairingCode, 'Panel must display a pairing code');
+
+            const paired = await page.evaluate(async code => {
+              const r = await fetch('/api/v1/pairing', {
+                method: 'POST',
+                headers: { 'content-type': 'application/json', 'x-requested-with': 'devicescope' },
+                body: JSON.stringify({ code, name: 'E2E Android', model: 'CI Device', androidVersion: '15' })
+              });
+              return { status: r.status, body: await r.json() };
+            }, pairingCode);
+            assert.equal(paired.status, 201, 'Pairing must create a device');
+            const device = paired.body.data;
+            assert.ok(device.deviceId && device.token);
+
+            await page.locator('#devices button').filter({ hasText: 'به‌روزرسانی' }).click();
+            await page.waitForFunction(() => document.querySelector('#deviceList')?.textContent.includes('E2E Android'));
+            await page.locator('#deviceList').getByRole('button', { name: 'جزئیات' }).click();
+            await page.waitForFunction(() => document.querySelector('#devicePermissions')?.textContent.includes('location'));
+
+            const sync = await page.evaluate(async token => {
+              const r = await fetch('/api/v1/agent/sync', {
+                method: 'POST',
+                headers: { 'content-type': 'application/json', 'x-requested-with': 'devicescope', authorization: 'Bearer ' + token },
+                body: JSON.stringify({
+                  batchId: crypto.randomUUID(),
+                  events: [{ clientEventId: crypto.randomUUID(), occurredAt: new Date().toISOString(), type: 'screen_on' }]
+                })
+              });
+              return { status: r.status, body: await r.json() };
+            }, device.token);
+            assert.equal(sync.status, 200);
+            assert.equal(sync.body.data.rejected, 1, 'Non-consented demo data must be rejected');
+            await page.locator('#deviceList').getByRole('button', { name: 'جزئیات' }).click();
+            await page.waitForFunction(() => document.querySelector('#deviceReport')?.textContent.includes('rejected'));
+
+            await page.getByRole('button', { name: 'خروج از حساب' }).click();
+            await page.getByRole('button', { name: 'بازیابی حساب / فراموشی رمز' }).click();
+            const newPassword = 'DeviceScope-Recovered-' + Date.now() + '!';
+            await page.locator('#recovername').fill(username);
+            await page.locator('#recovercode').fill(recoveryCode);
+            await page.locator('#recoverpass1').fill(newPassword);
+            await page.locator('#recoverpass2').fill(newPassword);
+            await page.getByRole('button', { name: 'بازیابی و تغییر رمز' }).click();
+            await page.waitForFunction(() => document.querySelector('#recoverResult')?.textContent.includes('رمز با موفقیت تغییر کرد'));
+            await page.getByRole('button', { name: 'بازگشت به ورود' }).click();
+            await page.locator('#loginname').fill(username);
+            await page.locator('#loginpassword').fill(newPassword);
+            await page.getByRole('button', { name: 'ورود به پنل کاربر' }).click();
+            await page.waitForFunction(() => document.querySelector('#dashboard')?.classList.contains('active'));
+            assert.ok((await page.locator('#dashboard').textContent()).includes('خوش آمدید'));
+
+            console.log('PASS: panel load, account registration, recovery codes, pairing, device list, permissions, sync rejection, account recovery and login.');
+          } finally {
+            await browser.close();
+          }
+          NODE
