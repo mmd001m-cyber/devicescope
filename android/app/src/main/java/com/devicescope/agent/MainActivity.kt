@@ -1,13 +1,17 @@
 package com.devicescope.agent
+import android.Manifest
 import android.app.Activity
 import android.content.Intent
 import android.os.Bundle
+import android.content.pm.PackageManager
+import android.os.Build
 import android.provider.Settings
 import android.widget.Button
 import android.widget.CheckBox
 import android.widget.EditText
 import android.widget.LinearLayout
 import android.widget.TextView
+import androidx.core.content.ContextCompat
 import androidx.work.Constraints
 import androidx.work.ExistingPeriodicWorkPolicy
 import androidx.work.NetworkType
@@ -18,6 +22,7 @@ import java.util.concurrent.TimeUnit
 class MainActivity : Activity() {
     private lateinit var status: TextView
     private lateinit var consent: CheckBox
+    private lateinit var locationConsent: CheckBox
     private lateinit var code: EditText
     private val prefs by lazy { getSharedPreferences("agent", MODE_PRIVATE) }
 
@@ -41,7 +46,18 @@ class MainActivity : Activity() {
         root.addView(consent)
         root.addView(Button(this).apply { text = "باز کردن مجوز Usage Access"; setOnClickListener { startActivity(Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS)) } })
         root.addView(Button(this).apply { text = "ثبت رضایت و فعال‌سازی"; setOnClickListener { saveConsent() } })
-        root.addView(Button(this).apply { text = "لغو رضایت"; setOnClickListener { revokeConsent() } })
+        root.addView(Button(this).apply { text = "لغو رضایت فعالیت"; setOnClickListener { revokeConsent() } })
+        locationConsent = CheckBox(this).apply {
+            text = "با اشتراک‌گذاری مکان فقط هنگام فعال بودن حالت اضطراری موافقم"
+            isChecked = prefs.getBoolean("location_consent", false)
+        }
+        root.addView(locationConsent)
+        root.addView(TextView(this).apply {
+            text = "برای آماده‌باش اضطراری، سرویس مکان با اعلان دائمی و قابل مشاهده اجرا می‌شود. تا زمانی که مالک حساب حالت اضطراری را فعال نکند، مختصات ارسال نمی‌شود. می‌توانید هر لحظه آماده‌باش را از همین صفحه یا اعلان متوقف کنید."
+            textSize = 13f
+        })
+        root.addView(Button(this).apply { text = "فعال‌سازی آماده‌باش مکان اضطراری"; setOnClickListener { enableLocationStandby() } })
+        root.addView(Button(this).apply { text = "توقف آماده‌باش و لغو رضایت مکان"; setOnClickListener { disableLocationStandby() } })
         root.addView(Button(this).apply {
             text = "قطع اتصال این دستگاه"
             setOnClickListener {
@@ -65,7 +81,66 @@ class MainActivity : Activity() {
         super.onResume()
         if (::status.isInitialized) {
             if (prefs.getBoolean("activity_consent", false) && !UsageAccess.granted(this)) revokeConsent()
-            else refreshStatus()
+            if (prefs.getBoolean("location_consent", false) && !locationPermissionGranted()) disableLocationStandby()
+            refreshStatus()
+        }
+    }
+
+    private fun locationPermissionGranted(): Boolean {
+        val fine = checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED
+        val coarse = checkSelfPermission(Manifest.permission.ACCESS_COARSE_LOCATION) == PackageManager.PERMISSION_GRANTED
+        val notifications = Build.VERSION.SDK_INT < 33 ||
+            checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
+        return (fine || coarse) && notifications
+    }
+
+    private fun enableLocationStandby() {
+        val token = SecureStore.read(this) ?: run { status.text = "ابتدا دستگاه را متصل کنید."; return }
+        if (!locationConsent.isChecked) { status.text = "برای فعال‌سازی، رضایت مکان را روی خود دستگاه تأیید کنید."; return }
+        if (!locationPermissionGranted()) {
+            val permissions = mutableListOf(Manifest.permission.ACCESS_COARSE_LOCATION, Manifest.permission.ACCESS_FINE_LOCATION)
+            if (Build.VERSION.SDK_INT >= 33) permissions.add(Manifest.permission.POST_NOTIFICATIONS)
+            requestPermissions(permissions.toTypedArray(), 201)
+            status.text = "برای ادامه، مجوز مکان و اعلان قابل مشاهده را تأیید کنید."
+            return
+        }
+        status.text = "در حال ثبت رضایت مکان…"
+        Thread {
+            try {
+                Api.request("agent/consent", "POST", token, org.json.JSONObject()
+                    .put("feature", "location").put("granted", true)
+                    .put("noticeVersion", "2026-12-30").put("source", "on_device"))
+                prefs.edit().putBoolean("location_consent", true).putBoolean("location_revoke_pending", false).apply()
+                runOnUiThread {
+                    val intent = Intent(this, EmergencyLocationService::class.java).setAction(EmergencyLocationService.ACTION_START)
+                    ContextCompat.startForegroundService(this, intent)
+                    status.text = "آماده‌باش مکان فعال شد؛ اعلان دائمی نمایش داده می‌شود و مکان فقط در حالت اضطراری ارسال خواهد شد."
+                    refreshStatus()
+                }
+            } catch (e: Exception) {
+                runOnUiThread { status.text = "ثبت رضایت مکان ناموفق بود: " + (e.message ?: "خطای نامشخص") }
+            }
+        }.start()
+    }
+
+    private fun disableLocationStandby() {
+        prefs.edit().putBoolean("location_consent", false)
+            .putBoolean("location_revoke_pending", true).remove("pending_location_batch").apply()
+        locationConsent.isChecked = false
+        stopService(Intent(this, EmergencyLocationService::class.java))
+        if (SecureStore.read(this) != null) scheduleWorker()
+        status.text = "جمع‌آوری مکان فوراً روی دستگاه متوقف شد؛ لغو رضایت سرور در پس‌زمینه ارسال می‌شود."
+        refreshStatus()
+    }
+
+    override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        if (requestCode == 201) {
+            if (locationPermissionGranted() && locationConsent.isChecked) enableLocationStandby()
+            else {
+                locationConsent.isChecked = false
+                status.text = "مجوز مکان یا اعلان داده نشد؛ آماده‌باش فعال نشد."
+            }
         }
     }
 
@@ -122,6 +197,7 @@ class MainActivity : Activity() {
             "اتصال: " + (if (connected) "فعال" else "ندارد"),
             "مجوز Usage Access: " + (if (UsageAccess.granted(this)) "اعطا شده" else "اعطا نشده"),
             "رضایت فعالیت: " + (if (prefs.getBoolean("activity_consent", false)) "فعال" else "لغوشده"),
+            "آماده‌باش مکان اضطراری: " + (if (prefs.getBoolean("location_consent", false)) "فعال" else "خاموش"),
             "فرمان اضطراری دریافت‌شده: " + (if (prefs.getBoolean("emergency_received", false)) "بله" else "خیر")
         ).joinToString("\n")
     }
