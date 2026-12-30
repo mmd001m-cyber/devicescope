@@ -3,8 +3,6 @@ package com.devicescope.agent
 import android.Manifest
 import android.app.Activity
 import android.content.Intent
-import android.net.Uri
-import android.os.Build
 import android.os.Bundle
 import android.provider.Settings
 import android.widget.Button
@@ -51,7 +49,7 @@ class MainActivity : Activity() {
         root.addView(Button(this).apply { text = "لغو رضایت فعالیت"; setOnClickListener { revokeConsent() } })
 
         root.addView(TextView(this).apply {
-            text = "مکان‌یابی اضطراری فقط پس از رضایت جداگانه، اعطای مکان‌یابی دقیق/تقريبي و اجازه «همیشه» در Android فعال می‌شود. هنگام دریافت فرمان اضطراری، گوشی اعلان دائمی نشان می‌دهد. جمع‌آوری فقط تا زمان توقف اضطراری ادامه دارد."
+            text = "مکان‌یابی اضطراری یک رضایت جداگانه است. برای جلوگیری از شروع مخفیانه، آماده‌باش باید در حالی که برنامه باز و قابل مشاهده است فعال شود. در آماده‌باش هیچ مختصاتی ارسال نمی‌شود؛ فقط پس از فعال‌سازی حالت اضطراری از پنل، مکان‌یابی شروع می‌شود و اعلان دائمی Android نمایش داده خواهد شد. مجوز مکان‌یابی پس‌زمینه درخواست نمی‌شود."
             textSize = 14f
             setPadding(0, 24, 0, 8)
         })
@@ -60,9 +58,10 @@ class MainActivity : Activity() {
             isChecked = prefs.getBoolean("location_consent", false)
         }
         root.addView(locationConsent)
-        root.addView(Button(this).apply { text = "تنظیم مجوزهای مکان‌یابی"; setOnClickListener { requestLocationPermissions() } })
+        root.addView(Button(this).apply { text = "تنظیم مجوز مکان‌یابی"; setOnClickListener { requestLocationPermissions() } })
         root.addView(Button(this).apply { text = "ثبت رضایت مکان‌یابی اضطراری"; setOnClickListener { saveLocationConsent() } })
-        root.addView(Button(this).apply { text = "لغو و توقف مکان‌یابی"; setOnClickListener { revokeLocationConsent() } })
+        root.addView(Button(this).apply { text = "شروع آماده‌باش اضطراری"; setOnClickListener { armLocationStandby() } })
+        root.addView(Button(this).apply { text = "لغو آماده‌باش و رضایت مکان‌یابی"; setOnClickListener { revokeLocationConsent() } })
 
         root.addView(Button(this).apply {
             text = "قطع اتصال این دستگاه"
@@ -72,7 +71,7 @@ class MainActivity : Activity() {
                 } else {
                     LocationTrackingService.stop(this@MainActivity)
                     prefs.edit().putBoolean("activity_consent", false)
-                        .putBoolean("location_consent", false)
+                        .putBoolean("location_consent", false).putBoolean("location_standby", false)
                         .putBoolean("revoke_pending", true).putBoolean("location_revoke_pending", true)
                         .putBoolean("unpair_pending", true).apply()
                     consent.isChecked = false
@@ -92,7 +91,12 @@ class MainActivity : Activity() {
         if (::status.isInitialized) {
             if (prefs.getBoolean("activity_consent", false) && !UsageAccess.granted(this)) revokeConsent()
             else if (prefs.getBoolean("location_consent", false) && !LocationAccess.granted(this)) revokeLocationConsent()
-            else refreshStatus()
+            else {
+                if (prefs.getBoolean("location_standby", false) && prefs.getBoolean("location_consent", false)) {
+                    runCatching { LocationTrackingService.start(this) }
+                }
+                refreshStatus()
+            }
         }
     }
 
@@ -138,27 +142,18 @@ class MainActivity : Activity() {
     }
 
     private fun requestLocationPermissions() {
-        if (!LocationAccess.foregroundGranted(this)) {
+        if (!LocationAccess.granted(this)) {
             requestPermissions(arrayOf(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION), LOCATION_PERMISSION_REQUEST)
-            return
+        } else {
+            status.text = "مجوز مکان‌یابی آماده است؛ رضایت را ثبت و آماده‌باش را هنگام باز بودن برنامه فعال کنید."
         }
-        if (Build.VERSION.SDK_INT >= 30 && !LocationAccess.backgroundGranted(this)) {
-            status.text = "در تنظیمات برنامه، دسترسی مکان را روی «همیشه مجاز» قرار دهید؛ سپس به برنامه برگردید."
-            startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:$packageName")))
-            return
-        }
-        if (Build.VERSION.SDK_INT == 29 && !LocationAccess.backgroundGranted(this)) {
-            requestPermissions(arrayOf(Manifest.permission.ACCESS_BACKGROUND_LOCATION), BACKGROUND_PERMISSION_REQUEST)
-            return
-        }
-        status.text = if (LocationAccess.granted(this)) "مجوزهای مکان‌یابی آماده‌اند؛ رضایت را جداگانه ثبت کنید." else "مجوز مکان‌یابی کامل نیست."
     }
 
     private fun saveLocationConsent() {
         val token = SecureStore.read(this) ?: run { status.text = "ابتدا دستگاه را متصل کنید."; return }
         if (!locationConsent.isChecked) { revokeLocationConsent(); return }
         if (!LocationAccess.granted(this)) {
-            status.text = "برای مکان‌یابی اضطراری، مجوز مکان و دسترسی «همیشه» لازم است."
+            status.text = "برای مکان‌یابی اضطراری، ابتدا مجوز مکان را در Android اعطا کنید."
             requestLocationPermissions()
             return
         }
@@ -169,29 +164,45 @@ class MainActivity : Activity() {
                     .put("feature", "location").put("granted", true)
                     .put("noticeVersion", "2026-12-30").put("source", "on_device"))
                 prefs.edit().putBoolean("location_consent", true).putBoolean("location_revoke_pending", false).apply()
-                runOnUiThread { status.text = "رضایت مکان‌یابی ثبت شد. ردیابی فقط در حالت اضطراری فعال می‌شود."; scheduleWorker() }
+                runOnUiThread { status.text = "رضایت ثبت شد. برای فعال شدن قابلیت اضطراری، آماده‌باش را همین‌جا شروع کنید."; scheduleWorker() }
             } catch (e: Exception) { runOnUiThread { status.text = "ثبت رضایت مکان‌یابی ناموفق: " + (e.message ?: "خطای نامشخص") } }
         }.start()
     }
 
+    private fun armLocationStandby() {
+        if (SecureStore.read(this) == null) { status.text = "ابتدا دستگاه را متصل کنید."; return }
+        if (!prefs.getBoolean("location_consent", false) || !locationConsent.isChecked) {
+            status.text = "ابتدا رضایت جداگانه مکان‌یابی اضطراری را ثبت کنید."
+            return
+        }
+        if (!LocationAccess.granted(this)) { requestLocationPermissions(); return }
+        prefs.edit().putBoolean("location_standby", true).apply()
+        try {
+            LocationTrackingService.start(this)
+            status.text = "آماده‌باش فعال شد. اعلان دائمی نمایش داده می‌شود؛ تا زمان اعلام اضطراری هیچ مختصاتی ارسال نمی‌شود."
+        } catch (e: Exception) {
+            prefs.edit().putBoolean("location_standby", false).apply()
+            status.text = "شروع آماده‌باش ناموفق: " + (e.message ?: "خطای نامشخص")
+        }
+        refreshStatus()
+    }
+
     private fun revokeLocationConsent() {
-        prefs.edit().putBoolean("location_consent", false).putBoolean("location_revoke_pending", true).apply()
+        prefs.edit().putBoolean("location_consent", false).putBoolean("location_standby", false)
+            .putBoolean("emergency_received", false).putBoolean("location_revoke_pending", true).apply()
         locationConsent.isChecked = false
         LocationTrackingService.stop(this)
         if (SecureStore.read(this) == null) { status.text = "رضایت محلی مکان‌یابی لغو شد."; return }
         scheduleWorker()
-        status.text = "مکان‌یابی محلی فوراً متوقف شد؛ لغو رضایت به سرور ارسال می‌شود."
+        status.text = "آماده‌باش و مکان‌یابی محلی فوراً متوقف شد؛ لغو رضایت به سرور ارسال می‌شود."
     }
 
     override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults)
-        if (requestCode == LOCATION_PERMISSION_REQUEST || requestCode == BACKGROUND_PERMISSION_REQUEST) {
+        if (requestCode == LOCATION_PERMISSION_REQUEST) {
             refreshStatus()
-            if (LocationAccess.foregroundGranted(this) && !LocationAccess.backgroundGranted(this)) {
-                status.text = "برای فعال‌سازی مکان‌یابی اضطراری، دسترسی «همیشه مجاز» را در تنظیمات برنامه فعال کنید."
-            } else if (LocationAccess.granted(this)) {
-                status.text = "مجوزهای مکان آماده‌اند؛ اکنون رضایت مکان‌یابی اضطراری را ثبت کنید."
-            }
+            status.text = if (LocationAccess.granted(this)) "مجوز مکان آماده است؛ رضایت و آماده‌باش را جداگانه فعال کنید."
+                else "مجوز مکان‌یابی اعطا نشد؛ قابلیت اضطراری غیرفعال می‌ماند."
         }
     }
 
@@ -210,14 +221,14 @@ class MainActivity : Activity() {
             "اتصال: " + (if (connected) "فعال" else "ندارد"),
             "مجوز Usage Access: " + (if (UsageAccess.granted(this)) "اعطا شده" else "اعطا نشده"),
             "رضایت فعالیت: " + (if (prefs.getBoolean("activity_consent", false)) "فعال" else "لغوشده"),
-            "مجوز مکان‌یابی: " + (if (LocationAccess.granted(this)) "آماده" else "کامل نیست"),
+            "مجوز مکان‌یابی: " + (if (LocationAccess.granted(this)) "آماده" else "اعطا نشده"),
             "رضایت مکان‌یابی اضطراری: " + (if (prefs.getBoolean("location_consent", false)) "فعال" else "لغوشده"),
+            "آماده‌باش قابل مشاهده: " + (if (prefs.getBoolean("location_standby", false)) "فعال" else "خاموش"),
             "حالت اضطراری دریافت‌شده: " + (if (prefs.getBoolean("emergency_received", false)) "بله" else "خیر")
         ).joinToString("\n")
     }
 
     companion object {
         private const val LOCATION_PERMISSION_REQUEST = 701
-        private const val BACKGROUND_PERMISSION_REQUEST = 702
     }
 }
