@@ -17,7 +17,7 @@ type User = { id: string; username: string; salt: string; passwordHash: string; 
 type Session = { userId: string; expiresAt: number };
 type PairCode = { userId: string; demo: boolean; expiresAt: number };
 type Consent = { granted: boolean; decidedAt: number; noticeVersion: string; source: "on_device" };
-type DeviceRecord = { id: string; userId: string; owner: string; name: string; model: string; androidVersion: string; tokenHash: string; demo: boolean; demoStartedAt?: number; demoEndsAt?: number; consents: Record<string, Consent>; records: Array<Record<string, unknown>>; seenIds: string[]; batches: string[]; syncLogs?: Array<{ status: string; accepted: number; rejected: number; startedAt: number; finishedAt: number }>; lastSeenAt: number; lastSyncAt?: number; emergencyMode?: boolean; emergencyRequestedAt?: number; emergencyCommandId?: string; emergencyAcknowledgedAt?: number };
+type DeviceRecord = { id: string; userId: string; owner: string; name: string; model: string; androidVersion: string; tokenHash: string; demo: boolean; demoStartedAt?: number; demoEndsAt?: number; consents: Record<string, Consent>; records: Array<Record<string, unknown>>; seenIds: string[]; batches: string[]; syncLogs?: Array<{ status: string; accepted: number; rejected: number; startedAt: number; finishedAt: number }>; lastSeenAt: number; lastSyncAt?: number; emergencyMode?: boolean; emergencyRequestedAt?: number; emergencyCommandId?: string; emergencyAcknowledgedAt?: number; revokedAt?: number };
 type RecoveryOperation = { userId: string; username: string; passwordFingerprint: string; recoveryCodeFingerprint: string; recoveryCodes: string[]; status: "finalizing" | "finalized"; createdAt: number };
 type Store = { users: Record<string, User>; sessions: Record<string, Session>; pairCodes: Record<string, PairCode>; devices: Record<string, DeviceRecord>; rates: Record<string, number[]>; recoveryOperations: Record<string, RecoveryOperation> };
 const EMPTY: Store = { users: {}, sessions: {}, pairCodes: {}, devices: {}, rates: {}, recoveryOperations: {} };
@@ -219,7 +219,7 @@ export class SafeFamState {
         const user = await this.sessionUser(request, db);
         const devices = Object.values(db.devices).filter(d => d.userId === user.id).map(d => ({
           id: d.id, name: d.name, model: d.model, androidVersion: d.androidVersion,
-          connectionStatus: Date.now() - d.lastSeenAt <= 5 * 60 * 1000 ? "online" : "offline",
+          connectionStatus: d.revokedAt ? "revoked" : Date.now() - d.lastSeenAt <= 5 * 60 * 1000 ? "online" : "offline",
           lastSeenAt: new Date(d.lastSeenAt).toISOString(),
           lastSyncAt: d.lastSyncAt ? new Date(d.lastSyncAt).toISOString() : null
         }));
@@ -329,10 +329,19 @@ export class SafeFamState {
       }
       if (path.startsWith("agent/")) {
         const token = bearerToken(request); if (!token) throw new HttpError(401, "Device authentication required");
-        const tokenHash = await digest(token), device = Object.values(db.devices).find(d => d.tokenHash === tokenHash);
+        const tokenHash = await digest(token), device = Object.values(db.devices).find(d => !d.revokedAt && d.tokenHash === tokenHash);
         if (!device) throw new HttpError(401, "Invalid device token");
         hit(db, "device:" + device.id, 120, 60 * 1000);
         device.lastSeenAt = Date.now();
+        if (request.method === "POST" && path === "agent/unpair") {
+          device.revokedAt = Date.now();
+          device.tokenHash = await digest(randomHex(32));
+          device.emergencyMode = false;
+          device.emergencyCommandId = undefined;
+          device.consents = {};
+          await this.state.storage.put("state", db);
+          return response({ revoked: true, revokedAt: new Date(device.revokedAt).toISOString() });
+        }
         if (request.method === "GET" && path === "agent/commands") {
           const commands = device.emergencyMode === true && device.emergencyCommandId && !device.emergencyAcknowledgedAt
             ? [{ id: device.emergencyCommandId, type: "emergency_mode", createdAt: new Date(device.emergencyRequestedAt ?? Date.now()).toISOString(), locationAllowed: device.consents.location?.granted === true }]
