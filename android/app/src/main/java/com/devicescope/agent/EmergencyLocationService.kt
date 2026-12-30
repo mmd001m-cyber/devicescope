@@ -51,6 +51,7 @@ class EmergencyLocationService : Service() {
     private var listener: LocationListener? = null
     @Volatile private var locationEnabled = false
     @Volatile private var emergencyMode = false
+    @Volatile private var lastSettingsAt = 0L
     @Volatile private var destroyed = false
 
     override fun onCreate() {
@@ -97,6 +98,7 @@ class EmergencyLocationService : Service() {
                     val settings = Api.request("agent/settings", token = token)
                     val allowed = settings.optBoolean("locationEnabled", false)
                     val active = settings.optBoolean("emergencyMode", false)
+                    lastSettingsAt = System.currentTimeMillis()
                     handler.post {
                         if (destroyed) return@post
                         locationEnabled = allowed
@@ -135,6 +137,10 @@ class EmergencyLocationService : Service() {
         val callback = object : LocationListener {
             override fun onLocationChanged(location: Location) {
                 if (!emergencyMode || !locationEnabled) return
+                if (System.currentTimeMillis() - lastSettingsAt > 90_000L) {
+                    stopLocationUpdates()
+                    return
+                }
                 persistAndUpload(location)
             }
             @Deprecated("Deprecated by Android")
@@ -163,7 +169,8 @@ class EmergencyLocationService : Service() {
 
     private fun persistAndUpload(location: Location) {
         val prefs = getSharedPreferences("agent", MODE_PRIVATE)
-        if (!emergencyMode || !locationEnabled || prefs.getString("pending_location_batch", null) != null) return
+        if (!emergencyMode || !locationEnabled || System.currentTimeMillis() - lastSettingsAt > 90_000L ||
+            prefs.getString("pending_location_batch", null) != null) return
         val now = System.currentTimeMillis()
         val event = JSONObject()
             .put("clientEventId", UUID.randomUUID().toString())
