@@ -128,7 +128,8 @@ export class SafeFamState {
         return response({ ok: true, service: "safefam-staging", version: "0.2.0", userManager: true, timestamp: new Date().toISOString() });
       }
       if (request.method === "POST" && path === "auth/register") {
-        hit(db, "register:" + ip, 10, 60 * 60 * 1000);
+        hit(db, "register:" + ip, 30, 60 * 60 * 1000);
+        hit(db, "register-burst:" + ip, 5, 60 * 1000);
         const b = await body(request), username = typeof b.username === "string" ? b.username.toLowerCase() : b.username;
         if (!validUsername(username)) throw new HttpError(400, "Username must be 4-30 characters and start with a letter.");
         if (!validPassword(b.password)) throw new HttpError(400, "Password must be 12-128 characters.");
@@ -162,7 +163,8 @@ export class SafeFamState {
         return response({ username: user.username });
       }
       if (request.method === "POST" && path === "auth/recover") {
-        hit(db, "recover:" + ip, 10, 15 * 60 * 1000);
+        hit(db, "recover:" + ip, 20, 15 * 60 * 1000);
+        hit(db, "recover-burst:" + ip, 3, 60 * 1000);
         const b = await body(request), username = typeof b.username === "string" ? b.username.toLowerCase() : "";
         if (!validUsername(username) || typeof b.recoveryCode !== "string" || !/^[a-f0-9]{64}$/i.test(b.recoveryCode) ||
             !validPassword(b.newPassword) || !validUuid(b.operationId))
@@ -308,7 +310,8 @@ export class SafeFamState {
         return response({ code, expiresAt: new Date(expiresAt).toISOString() });
       }
       if (request.method === "POST" && path === "pairing") {
-        hit(db, "pair:" + ip, 10, 60 * 60 * 1000);
+        hit(db, "pair:" + ip, 30, 60 * 60 * 1000);
+        hit(db, "pair-burst:" + ip, 5, 60 * 1000);
         const b = await body(request);
         if (typeof b.code !== "string" || !/^[A-F0-9]{12}$/.test(b.code) ||
             typeof b.name !== "string" || !b.name.trim() || b.name.length > 60 ||
