@@ -303,7 +303,8 @@ export class SafeFamState {
           throw new HttpError(400, "Invalid license code");
         const [id, signature] = b.code.split(".");
         const license = db.licenses[id];
-        if (!license || !this.env.LICENSE_SIGNING_SECRET) throw new HttpError(401, "Invalid license code");
+        if (!license || license.userId !== user.id || !this.env.LICENSE_SIGNING_SECRET)
+          throw new HttpError(401, "Invalid license code for this account");
         const expected = await signLicenseId(id, this.env.LICENSE_SIGNING_SECRET);
         if (!constantEqual(encoder.encode(signature.toLowerCase()), encoder.encode(expected)) || license.expiresAt <= Date.now())
           throw new HttpError(401, "Invalid or expired license code");
