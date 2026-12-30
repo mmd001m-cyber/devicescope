@@ -1,6 +1,6 @@
 {
   "$schema": "node_modules/wrangler/config-schema.json",
-  "name": "safefam-api-preview",
+  "name": "safefam-staging",
   "main": "src/index.ts",
   "compatibility_date": "2026-12-28",
   "workers_dev": true,
