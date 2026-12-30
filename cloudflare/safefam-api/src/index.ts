@@ -119,6 +119,11 @@ export class SafeFamState {
     try {
       if (request.method !== "GET" && request.headers.get("x-requested-with") !== "devicescope")
         throw new HttpError(403, "Request rejected");
+      if (request.method === "GET" && path === "health") {
+        const dependency = await userManager(this.env, "health", {});
+        if (dependency.ok !== true) throw new HttpError(503, "User Manager unavailable");
+        return response({ ok: true, service: "safefam-staging", version: "0.2.0", userManager: true, timestamp: new Date().toISOString() });
+      }
       if (request.method === "POST" && path === "auth/register") {
         hit(db, "register:" + ip, 10, 60 * 60 * 1000);
         const b = await body(request), username = typeof b.username === "string" ? b.username.toLowerCase() : b.username;
@@ -328,9 +333,6 @@ export class SafeFamState {
 export default {
   async fetch(request: Request, env: Env): Promise<Response> {
     const url = new URL(request.url);
-    if (request.method === "GET" && url.pathname === API_BASE + "health") {
-      return new Response(JSON.stringify({ ok: true, service: "safefam-staging", version: "0.2.0", timestamp: new Date().toISOString() }), { headers: JSON_HEADERS });
-    }
     if (request.method === "OPTIONS") {
       return new Response(null, { status: 204, headers: {
         "access-control-allow-origin": "*",
