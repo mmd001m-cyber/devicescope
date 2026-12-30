@@ -1,7 +1,36 @@
 async function apiRequest(path,options={}){const r=await fetch('/api/v1'+path,{credentials:'include',...options,headers:{'Content-Type':'application/json','X-Requested-With':'devicescope',...(options.headers||{})}});const raw=await r.text();let j={};if(raw.trim()){try{j=JSON.parse(raw)}catch{throw new Error('پاسخ سرور JSON معتبر نیست (HTTP '+r.status+'). '+raw.slice(0,180))}}if(!r.ok)throw new Error(j.message||('خطای سرور HTTP '+r.status+(raw?'':'؛ پاسخ خالی دریافت شد')));if(!raw.trim())throw new Error('سرور پاسخ خالی فرستاد (HTTP '+r.status+'). مسیر API یا Worker را بررسی کنید.');return j.data??j}
 function faDate(v){return v?new Date(v).toLocaleString('fa-IR'):'—'}
 async function loadDevices(){const root=document.getElementById('deviceList');root.textContent='در حال دریافت…';try{const rows=await apiRequest('/devices');root.innerHTML='';if(!rows.length){root.textContent='دستگاهی متصل نیست.';return}rows.forEach(d=>{const box=document.createElement('div');box.className='card';const p=document.createElement('p');p.textContent=d.name+' · '+d.model+' · '+({online:'متصل',offline:'آفلاین',never_seen:'بدون ارتباط',revoked:'لغوشده'}[d.connectionStatus]||'نامشخص');const last=document.createElement('p');last.className='tiny';last.textContent='آخرین ارتباط: '+faDate(d.lastSeenAt)+' | همگام‌سازی: '+faDate(d.lastSyncAt);const b=document.createElement('button');b.textContent='جزئیات';b.onclick=()=>loadDeviceDetails(d.id);box.append(p,last,b);root.append(box)})}catch(e){root.textContent='خطا در دریافت: '+e.message+'؛ نشست ورود سرور لازم است.'}}
-async function loadDeviceDetails(id){const p=document.getElementById('devicePermissions'),s=document.getElementById('deviceReport');p.textContent='در حال دریافت…';s.textContent='در حال دریافت…';try{const a=await apiRequest('/devices/'+id+'/permissions');const b=await apiRequest('/devices/'+id+'/sync-status');p.innerHTML='';(a.permissions||[]).forEach(x=>{const row=document.createElement('div');row.className='feature';row.textContent=x.feature+' — '+(x.granted?'رضایت ثبت شده':'غیرفعال / لغوشده');p.append(row)});if(!a.permissions||!a.permissions.length)p.textContent='رضایتی گزارش نشده است.';s.innerHTML='';(b.recent||[]).forEach(x=>{const row=document.createElement('div');row.className='feature';row.textContent=faDate(x.startedAt)+' · '+x.status+' · پذیرفته '+x.accepted+' · رد '+x.rejected;s.append(row)});if(!b.recent||!b.recent.length)s.textContent='گزارشی موجود نیست.'}catch(e){p.textContent=e.message;s.textContent=e.message}}
+async function loadDeviceDetails(id){
+  const p=document.getElementById('devicePermissions'),s=document.getElementById('deviceReport'),u=document.getElementById('deviceUsageReport');
+  p.textContent='در حال دریافت…';s.textContent='در حال دریافت…';if(u)u.textContent='در حال دریافت…';
+  try{
+    const [a,b,c]=await Promise.all([
+      apiRequest('/devices/'+id+'/permissions'),
+      apiRequest('/devices/'+id+'/sync-status'),
+      apiRequest('/devices/'+id+'/usage-report')
+    ]);
+    p.innerHTML='';
+    (a.permissions||[]).forEach(x=>{const row=document.createElement('div');row.className='feature';row.textContent=x.feature+' — '+(x.granted?'رضایت ثبت شده':'غیرفعال / لغوشده');p.append(row)});
+    if(!a.permissions||!a.permissions.length)p.textContent='رضایتی گزارش نشده است.';
+    s.innerHTML='';
+    (b.recent||[]).forEach(x=>{const row=document.createElement('div');row.className='feature';row.textContent=faDate(x.startedAt)+' · '+x.status+' · پذیرفته '+x.accepted+' · رد '+x.rejected;s.append(row)});
+    if(!b.recent||!b.recent.length)s.textContent='گزارشی موجود نیست.';
+    if(u){
+      u.innerHTML='';
+      if(!c.enabled){u.textContent='گزارش فعالیت غیرفعال است؛ ابتدا رضایت صریح روی خود دستگاه و مجوز Usage Access اندروید لازم است.'}
+      else if(!(c.apps||[]).length){u.textContent='برای بازه هفت روز اخیر گزارشی ثبت نشده است.'}
+      else{
+        const total=document.createElement('p');total.textContent='مجموع استفاده ثبت‌شده: '+Math.round(c.totalForegroundMs/60000)+' دقیقه';u.append(total);
+        (c.apps||[]).forEach(app=>{
+          const row=document.createElement('div');row.className='feature';
+          row.textContent=app.packageName+' · '+Math.round(app.totalForegroundMs/60000)+' دقیقه · '+app.intervals+' بازه · آخرین استفاده: '+faDate(app.latestUsedAt);
+          u.append(row);
+        });
+      }
+    }
+  }catch(e){p.textContent=e.message;s.textContent=e.message;if(u)u.textContent=e.message}
+}
 async function createPairingCode(){const root=document.getElementById('pairingResult');root.textContent='در حال ساخت…';try{const d=await apiRequest('/devices/pairing-code',{method:'POST',body:JSON.stringify({})});root.textContent='کد: '+d.code+' | اعتبار تا: '+faDate(d.expiresAt)}catch(e){root.textContent='خطا: '+e.message}}
 async function logoutUser(){try{await apiRequest('/auth/logout',{method:'POST',body:'{}'});window.registeredUsername=null;showPage('login');alert('از حساب خارج شدید.')}catch(e){alert('خروج ناموفق بود: '+e.message)}}
 async function recoverAccount(){const username=document.getElementById('recovername').value.trim().toLowerCase(),recoveryCode=document.getElementById('recovercode').value.trim(),password=document.getElementById('recoverpass1').value,confirmPassword=document.getElementById('recoverpass2').value,result=document.getElementById('recoverResult');result.classList.remove('hide');if(!username||!/^[a-f0-9]{64}$/i.test(recoveryCode)||password.length<12||password!==confirmPassword){result.textContent='نام کاربری، کد بازیابی ۶۴ رقمی و دو رمز یکسان (حداقل ۱۲ نویسه) لازم است.';return}result.textContent='در حال اعتبارسنجی و بازیابی…';try{const codeDigest=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(recoveryCode.toLowerCase()))),x=>x.toString(16).padStart(2,'0')).join('');const operationKey='devicescope:recovery:'+username+':'+codeDigest;let operationId=sessionStorage.getItem(operationKey);if(!operationId){operationId=crypto.randomUUID();sessionStorage.setItem(operationKey,operationId)}const data=await apiRequest('/auth/recover',{method:'POST',body:JSON.stringify({username,recoveryCode,newPassword:password,operationId})});if(!Array.isArray(data.recoveryCodes)||data.recoveryCodes.length!==1||data.recoveryCodes.some(x=>typeof x!=='string'||!/^[a-f0-9]{64}$/i.test(x)))throw new Error('پاسخ کدهای جدید معتبر نیست؛ با پشتیبانی تماس بگیرید.');sessionStorage.removeItem(operationKey);result.textContent='رمز با موفقیت تغییر کرد. نشست‌های قبلی باطل شدند. اکنون با رمز جدید وارد شوید. کد بازیابی جدید را همین حالا در محل امن ذخیره کنید: '+data.recoveryCodes[0];window.registeredUsername=data.username;document.getElementById('recovercode').value='';document.getElementById('recoverpass1').value='';document.getElementById('recoverpass2').value='';}catch(e){result.textContent='بازیابی تکمیل نشده یا نیازمند تلاش دوباره است: '+e.message+'؛ همان کد و رمز را وارد کنید تا عملیات نیمه‌تمام با همان شناسه ادامه یابد.'}}
