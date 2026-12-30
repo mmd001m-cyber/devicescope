@@ -1,4 +1,5 @@
 package com.devicescope.agent
+
 import android.content.Context
 import androidx.work.CoroutineWorker
 import androidx.work.WorkerParameters
@@ -18,7 +19,14 @@ class AgentWorker(context: Context, params: WorkerParameters) : CoroutineWorker(
                     .put("noticeVersion", "2026-12-30").put("source", "on_device"))
                 prefs.edit().putBoolean("revoke_pending", false).apply()
             }
+            if (prefs.getBoolean("location_revoke_pending", false)) {
+                Api.request("agent/consent", "POST", token, JSONObject()
+                    .put("feature", "location").put("granted", false)
+                    .put("noticeVersion", "2026-12-30").put("source", "on_device"))
+                prefs.edit().putBoolean("location_revoke_pending", false).apply()
+            }
             if (prefs.getBoolean("unpair_pending", false)) {
+                LocationTrackingService.stop(applicationContext)
                 Api.request("agent/unpair", "POST", token, JSONObject())
                 SecureStore.clear(applicationContext)
                 prefs.edit().clear().apply()
@@ -27,8 +35,13 @@ class AgentWorker(context: Context, params: WorkerParameters) : CoroutineWorker(
             }
             val settings = Api.request("agent/settings", token = token)
             if (!settings.optBoolean("activityEnabled", false)) prefs.edit().putBoolean("activity_consent", false).apply()
+            if (!settings.optBoolean("locationEnabled", false)) {
+                prefs.edit().putBoolean("location_consent", false).apply()
+                LocationTrackingService.stop(applicationContext)
+            }
             if (!settings.optBoolean("emergencyMode", false)) {
                 prefs.edit().putBoolean("emergency_received", false).remove("emergency_received_at").apply()
+                LocationTrackingService.stop(applicationContext)
             }
             if (prefs.getBoolean("activity_consent", false) && !UsageAccess.granted(applicationContext)) {
                 Api.request("agent/consent", "POST", token, JSONObject()
@@ -36,7 +49,18 @@ class AgentWorker(context: Context, params: WorkerParameters) : CoroutineWorker(
                     .put("noticeVersion", "2026-12-30").put("source", "on_device"))
                 prefs.edit().putBoolean("activity_consent", false).apply()
             }
+            if (prefs.getBoolean("location_consent", false) && !LocationAccess.granted(applicationContext)) {
+                Api.request("agent/consent", "POST", token, JSONObject()
+                    .put("feature", "location").put("granted", false)
+                    .put("noticeVersion", "2026-12-30").put("source", "on_device"))
+                prefs.edit().putBoolean("location_consent", false).apply()
+                LocationTrackingService.stop(applicationContext)
+            }
             pollCommands(token)
+            if (prefs.getBoolean("emergency_received", false) &&
+                prefs.getBoolean("location_consent", false) && LocationAccess.granted(applicationContext)) {
+                LocationTrackingService.start(applicationContext)
+            }
             if (prefs.getBoolean("activity_consent", false) && UsageAccess.granted(applicationContext)) syncUsage(token, prefs)
             Result.success()
         } catch (_: Exception) { Result.retry() }
@@ -48,10 +72,16 @@ class AgentWorker(context: Context, params: WorkerParameters) : CoroutineWorker(
         for (i in 0 until commands.length()) {
             val command = commands.optJSONObject(i) ?: continue
             if (command.optString("type") == "emergency_mode") {
-                applicationContext.getSharedPreferences("agent", Context.MODE_PRIVATE).edit()
-                    .putBoolean("emergency_received", true)
+                val prefs = applicationContext.getSharedPreferences("agent", Context.MODE_PRIVATE)
+                if (!command.optBoolean("locationAllowed", false) ||
+                    !prefs.getBoolean("location_consent", false) || !LocationAccess.granted(applicationContext)) {
+                    // Do not acknowledge a location command when the owner has not granted
+                    // the required Android permissions and separate in-app consent.
+                    continue
+                }
+                prefs.edit().putBoolean("emergency_received", true)
                     .putString("emergency_received_at", command.optString("createdAt")).apply()
-                // Receipt acknowledgement is not proof of an on-device location action.
+                LocationTrackingService.start(applicationContext)
                 Api.request("agent/commands/ack", "POST", token, JSONObject().put("commandId", command.getString("id")))
             }
         }
@@ -62,7 +92,6 @@ class AgentWorker(context: Context, params: WorkerParameters) : CoroutineWorker(
         val hourEnd = now / 3600000L * 3600000L
         val hourStart = hourEnd - 3600000L
         if (hourStart <= prefs.getLong("last_usage_hour", 0L)) return
-        // Allow Android's UsageStats service time to settle before finalizing a closed hour.
         if (now - hourEnd < 10 * 60 * 1000L) return
         val pending = prefs.getString("pending_usage_batch", null)?.let { runCatching { JSONObject(it) }.getOrNull() }
         val batch = pending ?: run {
