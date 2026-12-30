@@ -1,6 +1,6 @@
 # Android Agent ↔ SafeFam API Contract
 
-Status: backend contract for the Android integration; not evidence that an Android client has shipped.
+Status: implemented Android companion and backend contract on the development branch. CI builds a Debug APK; physical-device validation and production release remain separate gates.
 
 Base path: `/api/v1`. All traffic must use HTTPS. Device-authenticated requests use
 `Authorization: Bearer <device-token>`. Every non-GET request must also send
@@ -55,4 +55,6 @@ Existing event types `screen_on`, `screen_off`, `boot`, and `permission_changed`
 
 ## Current implementation boundaries
 
-The SafeFam Worker now accepts consented `app_usage` events, exposes per-package usage summaries to the user panel, and supports emergency command polling/acknowledgement. This repository branch still does not contain an Android application, UsageStatsManager collector, WorkManager scheduler, or on-device consent UI. Those are separate implementation and device-validation tasks. Staging CI is not a production release.
+The development branch contains a Kotlin Android companion with pairing, Keystore-backed token storage, an on-device activity-consent control, Usage Access checks, hourly `UsageStatsManager` aggregation, a persistent retry batch, WorkManager scheduling, emergency-command receipt/acknowledgement, and consent revocation/unpair handling. The API accepts consented `app_usage` events and exposes per-package usage summaries to the user panel.
+
+The Android client does **not** collect location yet. Although the API has location-consent and location-record support, no Android runtime/background location permission flow or location collector is implemented. Emergency command acknowledgement is only proof of receipt, not proof of location tracking. Messaging-platform integrations are not implemented. CI APK compilation is not a substitute for testing on physical Android devices and OEM variants. Staging CI is not a production release.
