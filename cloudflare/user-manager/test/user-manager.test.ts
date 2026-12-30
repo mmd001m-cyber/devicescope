@@ -63,6 +63,7 @@ test("a second operation cannot reserve the same account while one is prepared",
   const h = harness(); const issued = await h.call("issue", account);
   const code = (await issued.json() as any).data.recoveryCodes[0];
   assert.equal((await h.call("prepare", { ...account, operationId: op1, recoveryCode: code })).status, 200);
+  assert.equal((await h.call("commit", { ...account, operationId: op1 })).status, 200);
   assert.equal((await h.call("prepare", { ...account, operationId: op2, recoveryCode: code })).status, 409);
 });
 
