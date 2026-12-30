@@ -58,7 +58,7 @@ class EmergencyLocationService : Service() {
         super.onCreate()
         locationManager = getSystemService(Context.LOCATION_SERVICE) as LocationManager
         createNotificationChannel()
-        if (!hasLocationPermission()) {
+        if (!hasLocationPermission() || !notificationsAllowed()) {
             stopSelf()
             return
         }
