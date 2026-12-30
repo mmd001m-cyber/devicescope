@@ -70,6 +70,7 @@ export class UserManagerState {
       prune(db);
       const path = new URL(req.url).pathname.replace(/^\/+/, "");
       const b = await readBody(req);
+      if (path === "health") return json({ ok: true });
       if (!validAccount(b.accountId, b.username)) throw new HttpError(400, "Invalid account reference");
       const accountId = b.accountId;
       if (path === "issue") {
