@@ -226,6 +226,13 @@ test("device consent enables privacy-minimized app usage sync and emergency poll
   assert.equal(usageData.apps[0].packageName, "com.example.reader");
   assert.equal(usageData.apps[0].totalForegroundMs, 120000);
 
+  const emergencyWithoutLocationConsent = await h.call(`devices/${device.deviceId}/emergency`, {}, cookie);
+  assert.equal(emergencyWithoutLocationConsent.status, 409, "emergency location cannot start without explicit on-device location consent");
+  const locationConsent = await h.call("agent/consent", {
+    feature: "location", granted: true, noticeVersion: "2026-12-30", source: "on_device"
+  }, token);
+  assert.equal(locationConsent.status, 200);
+
   const emergency = await h.call(`devices/${device.deviceId}/emergency`, {}, cookie);
   assert.equal(emergency.status, 200);
   const polled = await h.call("agent/commands", undefined, token);
@@ -233,11 +240,22 @@ test("device consent enables privacy-minimized app usage sync and emergency poll
   const commands = (await polled.json() as any).data.commands;
   assert.equal(commands.length, 1);
   assert.equal(commands[0].type, "emergency_mode");
-  assert.equal(commands[0].locationAllowed, false);
+  assert.equal(commands[0].locationAllowed, true);
 
   const ack = await h.call("agent/commands/ack", { commandId: commands[0].id }, token);
   assert.equal(ack.status, 200);
   assert.equal((await ack.json() as any).data.acknowledged, true);
+  const locationBatch = await h.call("agent/sync", {
+    batchId: "823e4567-e89b-42d3-a456-426614174000",
+    locations: [{
+      clientEventId: "923e4567-e89b-42d3-a456-426614174000",
+      recordedAt: new Date().toISOString(), latitude: 52.52, longitude: 13.405, accuracyM: 18
+    }]
+  }, token);
+  assert.equal((await locationBatch.json() as any).data.accepted, 1, "consented location is accepted only during emergency mode");
+  const locationReport = await h.call(`devices/${device.deviceId}/emergency-report`, undefined, cookie);
+  assert.equal((await locationReport.json() as any).data.lastLocation.latitude, 52.52);
+
   const afterAck = await h.call("agent/commands", undefined, token);
   assert.deepEqual((await afterAck.json() as any).data.commands, []);
 
@@ -249,6 +267,14 @@ test("device consent enables privacy-minimized app usage sync and emergency poll
   const stoppedSettings = await h.call("agent/settings", undefined, token);
   assert.equal((await stoppedSettings.json() as any).data.emergencyMode, false);
   assert.deepEqual((await (await h.call("agent/commands", undefined, token)).json() as any).data.commands, []);
+  const locationAfterStop = await h.call("agent/sync", {
+    batchId: "a23e4567-e89b-42d3-a456-426614174000",
+    locations: [{
+      clientEventId: "b23e4567-e89b-42d3-a456-426614174000",
+      recordedAt: new Date().toISOString(), latitude: 52.521, longitude: 13.406, accuracyM: 20
+    }]
+  }, token);
+  assert.equal((await locationAfterStop.json() as any).data.rejected, 1, "location uploads are rejected immediately after emergency stop");
 
   const revoked = await h.call("agent/consent", {
     feature: "activity", granted: false, noticeVersion: "2026-12-30", source: "on_device"
