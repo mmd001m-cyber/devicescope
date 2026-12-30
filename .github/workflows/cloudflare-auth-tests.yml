@@ -6,7 +6,7 @@ on:
       - "cloudflare/user-manager/**"
       - ".github/workflows/cloudflare-auth-tests.yml"
   push:
-    branches: [work/auth-flow-hardening]
+    branches: [work/auth-flow-hardening, work/complete-location-commerce-connectors-device-qa]
     paths:
       - "cloudflare/safefam-api/**"
       - "cloudflare/user-manager/**"
@@ -38,7 +38,7 @@ jobs:
           if-no-files-found: error
 
   deploy-staging-user-manager:
-    if: github.event_name == 'push' && github.ref == 'refs/heads/work/auth-flow-hardening'
+    if: github.event_name == 'push' && (github.ref == 'refs/heads/work/auth-flow-hardening' || github.ref == 'refs/heads/work/complete-location-commerce-connectors-device-qa')
     needs: worker-tests
     runs-on: ubuntu-latest
     steps:
