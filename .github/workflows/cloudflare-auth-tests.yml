@@ -6,7 +6,7 @@ on:
       - "cloudflare/user-manager/**"
       - ".github/workflows/cloudflare-auth-tests.yml"
   push:
-    branches: [work/auth-flow-hardening]
+    branches: [main, work/auth-flow-hardening, work/location-emergency-release]
     paths:
       - "cloudflare/safefam-api/**"
       - "cloudflare/user-manager/**"
