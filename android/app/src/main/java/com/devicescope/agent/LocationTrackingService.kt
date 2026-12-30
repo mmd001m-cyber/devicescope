@@ -4,6 +4,7 @@ import android.Manifest
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
+import android.app.PendingIntent
 import android.app.Service
 import android.content.Context
 import android.content.Intent
@@ -25,19 +26,19 @@ import java.util.UUID
 import java.util.concurrent.Executors
 
 /**
- * Location is collected only while the owner has granted the location consent and
- * the server-side emergency mode is active. Android displays an ongoing notification.
+ * A visible, user-armed standby service. It sends no coordinates while idle.
+ * Location updates begin only after the account owner activates emergency mode.
  */
 class LocationTrackingService : Service() {
     private val handler = Handler(Looper.getMainLooper())
     private val io = Executors.newSingleThreadExecutor()
     private lateinit var locationManager: LocationManager
     private var listening = false
-    private var pendingCommandId: String? = null
+    @Volatile private var emergencyActive = false
 
     private val listener = object : LocationListener {
         override fun onLocationChanged(location: Location) {
-            if (!isAuthorizedLocally()) return
+            if (!emergencyActive || !isAuthorizedLocally()) return
             val token = SecureStore.read(this@LocationTrackingService) ?: return
             io.execute {
                 runCatching {
@@ -65,15 +66,21 @@ class LocationTrackingService : Service() {
                 return
             }
             io.execute {
-                val enabled = runCatching {
-                    Api.request("agent/settings", token = token).let {
-                        it.optBoolean("emergencyMode", false) && it.optBoolean("locationEnabled", false)
+                val settings = runCatching { Api.request("agent/settings", token = token) }.getOrNull()
+                handler.post {
+                    if (settings == null) {
+                        handler.postDelayed(this, POLL_INTERVAL_MS)
+                        return@post
                     }
-                }.getOrDefault(true)
-                if (!enabled) handler.post { stopSelf() }
-                else handler.post {
-                    if (!listening && startUpdates()) acknowledgeCommandIfNeeded()
-                    handler.postDelayed(this, 60_000L)
+                    if (!settings.optBoolean("locationEnabled", false)) {
+                        getSharedPreferences("agent", MODE_PRIVATE).edit()
+                            .putBoolean("location_consent", false).putBoolean("location_standby", false).apply()
+                        stopSelf()
+                        return@post
+                    }
+                    emergencyActive = settings.optBoolean("emergencyMode", false)
+                    if (emergencyActive) startUpdates() else stopUpdates()
+                    handler.postDelayed(this, POLL_INTERVAL_MS)
                 }
             }
         }
@@ -83,12 +90,18 @@ class LocationTrackingService : Service() {
         super.onCreate()
         locationManager = getSystemService(Context.LOCATION_SERVICE) as LocationManager
         createNotificationChannel()
+        val stopIntent = Intent(this, LocationTrackingService::class.java).setAction(ACTION_STOP_STANDBY)
+        val stopPendingIntent = PendingIntent.getService(
+            this, 4103, stopIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
         val notification = NotificationCompat.Builder(this, CHANNEL_ID)
             .setSmallIcon(android.R.drawable.ic_menu_mylocation)
-            .setContentTitle("DeviceScope — موقعیت اضطراری")
-            .setContentText("مکان‌یابی اضطراری به‌صورت آشکار فعال است.")
+            .setContentTitle("DeviceScope — آماده‌باش اضطراری")
+            .setContentText("موقعیت فقط پس از فعال‌سازی اضطراری ارسال می‌شود.")
             .setOngoing(true)
             .setCategory(NotificationCompat.CATEGORY_SERVICE)
+            .addAction(android.R.drawable.ic_media_pause, "لغو آماده‌باش", stopPendingIntent)
             .build()
         if (Build.VERSION.SDK_INT >= 29) {
             startForeground(NOTIFICATION_ID, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION)
@@ -98,12 +111,15 @@ class LocationTrackingService : Service() {
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        pendingCommandId = intent?.getStringExtra(EXTRA_COMMAND_ID) ?: pendingCommandId
+        if (intent?.action == ACTION_STOP_STANDBY) {
+            getSharedPreferences("agent", MODE_PRIVATE).edit().putBoolean("location_standby", false).apply()
+            stopSelf(startId)
+            return START_NOT_STICKY
+        }
         if (!isAuthorizedLocally() || !LocationAccess.granted(this)) {
             stopSelf(startId)
             return START_NOT_STICKY
         }
-        if (startUpdates()) acknowledgeCommandIfNeeded()
         handler.removeCallbacks(settingsPoll)
         handler.post(settingsPoll)
         return START_NOT_STICKY
@@ -111,12 +127,12 @@ class LocationTrackingService : Service() {
 
     private fun isAuthorizedLocally(): Boolean {
         val prefs = getSharedPreferences("agent", MODE_PRIVATE)
-        return prefs.getBoolean("location_consent", false) && prefs.getBoolean("emergency_received", false)
+        return prefs.getBoolean("location_consent", false) && prefs.getBoolean("location_standby", false)
     }
 
     private fun startUpdates(): Boolean {
         if (listening) return true
-        if (!LocationAccess.granted(this)) return false
+        if (!emergencyActive || !LocationAccess.granted(this)) return false
         val fineGranted = ContextCompat.checkSelfPermission(this, Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED
         val providers = runCatching { locationManager.getProviders(true) }.getOrDefault(emptyList())
         val provider = if (fineGranted && LocationManager.GPS_PROVIDER in providers) LocationManager.GPS_PROVIDER
@@ -129,29 +145,23 @@ class LocationTrackingService : Service() {
         }.getOrDefault(false)
     }
 
-    private fun acknowledgeCommandIfNeeded() {
-        val commandId = pendingCommandId ?: return
-        val token = SecureStore.read(this) ?: return
-        pendingCommandId = null
-        io.execute {
-            runCatching {
-                Api.request("agent/commands/ack", "POST", token, JSONObject().put("commandId", commandId))
-            }
-        }
+    private fun stopUpdates() {
+        if (listening) runCatching { locationManager.removeUpdates(listener) }
+        listening = false
     }
 
     private fun createNotificationChannel() {
         if (Build.VERSION.SDK_INT >= 26) {
             val manager = getSystemService(NotificationManager::class.java)
             manager.createNotificationChannel(NotificationChannel(
-                CHANNEL_ID, "مکان‌یابی اضطراری", NotificationManager.IMPORTANCE_LOW
-            ).apply { description = "اعلان دائمی هنگام مکان‌یابی اضطراری" })
+                CHANNEL_ID, "آماده‌باش مکان‌یابی اضطراری", NotificationManager.IMPORTANCE_LOW
+            ).apply { description = "اعلان دائمی آماده‌باش مکان‌یابی اضطراری" })
         }
     }
 
     override fun onDestroy() {
         handler.removeCallbacksAndMessages(null)
-        if (listening) runCatching { locationManager.removeUpdates(listener) }
+        stopUpdates()
         io.shutdown()
         super.onDestroy()
     }
@@ -161,11 +171,11 @@ class LocationTrackingService : Service() {
     companion object {
         private const val CHANNEL_ID = "devicescope_emergency_location"
         private const val NOTIFICATION_ID = 4102
-        private const val EXTRA_COMMAND_ID = "emergency_command_id"
+        private const val ACTION_STOP_STANDBY = "com.devicescope.agent.STOP_LOCATION_STANDBY"
+        private const val POLL_INTERVAL_MS = 30_000L
 
-        fun start(context: Context, commandId: String? = null) {
+        fun start(context: Context) {
             val intent = Intent(context, LocationTrackingService::class.java)
-            if (commandId != null) intent.putExtra(EXTRA_COMMAND_ID, commandId)
             ContextCompat.startForegroundService(context, intent)
         }
 
