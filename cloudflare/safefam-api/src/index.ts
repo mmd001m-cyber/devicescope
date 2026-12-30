@@ -516,10 +516,17 @@ export class SafeFamState {
         const user = Object.values(db.users).find(u => u.id === pairing.userId);
         if (!user) throw new HttpError(401, "Invalid pairing owner");
         if (pairing.demo && user.demoUsedAt) throw new HttpError(409, "Demo already used");
+        let license: LicenseRecord | undefined;
+        if (!pairing.demo && this.env.REQUIRE_LICENSE_FOR_PAIRING === "true") {
+          license = Object.values(db.licenses).find(item => item.redeemedByUserId === user.id && item.expiresAt > Date.now());
+          if (!license) throw new HttpError(402, "An active license is required before pairing a production device");
+          const occupied = Object.values(db.devices).filter(item => item.licenseId === license!.id && !item.revokedAt).length;
+          if (occupied >= license.seats) throw new HttpError(409, "All seats on this license are already occupied");
+        }
         delete db.pairCodes[key];
         if (pairing.demo) user.demoUsedAt = Date.now();
         const token = randomHex(32), id = crypto.randomUUID();
-        db.devices[id] = { id, userId: user.id, owner: user.username, name: b.name.trim(), model: b.model.trim(), androidVersion: b.androidVersion, tokenHash: await digest(token), demo: pairing.demo, consents: {}, records: [], seenIds: [], batches: [], syncLogs: [], lastSeenAt: Date.now() };
+        db.devices[id] = { id, userId: user.id, owner: user.username, name: b.name.trim(), model: b.model.trim(), androidVersion: b.androidVersion, tokenHash: await digest(token), demo: pairing.demo, ...(license ? { licenseId: license.id } : {}), consents: {}, records: [], seenIds: [], batches: [], syncLogs: [], lastSeenAt: Date.now() };
         await this.state.storage.put("state", db);
         return response({ deviceId: id, token, demo: pairing.demo, owner: user.username }, 201);
       }
