@@ -54,6 +54,7 @@ class MainActivity : Activity() {
         })
         setContentView(root)
         refreshStatus()
+        if (SecureStore.read(this) != null) scheduleWorker()
     }
 
     override fun onResume() { super.onResume(); if (::status.isInitialized) refreshStatus() }
@@ -107,9 +108,11 @@ class MainActivity : Activity() {
 
     private fun refreshStatus() {
         val connected = SecureStore.read(this) != null
-        status.text = "اتصال: " + if (connected) "فعال" else "ندارد" +
-            "\nمجوز Usage Access: " + if (UsageAccess.granted(this)) "اعطا شده" else "اعطا نشده" +
-            "\nرضایت فعالیت: " + if (prefs.getBoolean("activity_consent", false)) "فعال" else "لغوشده" +
-            "\nفرمان اضطراری دریافت‌شده: " + if (prefs.getBoolean("emergency_received", false)) "بله" else "خیر"
+        status.text = listOf(
+            "اتصال: " + (if (connected) "فعال" else "ندارد"),
+            "مجوز Usage Access: " + (if (UsageAccess.granted(this)) "اعطا شده" else "اعطا نشده"),
+            "رضایت فعالیت: " + (if (prefs.getBoolean("activity_consent", false)) "فعال" else "لغوشده"),
+            "فرمان اضطراری دریافت‌شده: " + (if (prefs.getBoolean("emergency_received", false)) "بله" else "خیر")
+        ).joinToString("\n")
     }
 }
