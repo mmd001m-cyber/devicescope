@@ -20,6 +20,12 @@ class AgentWorker(context: Context, params: WorkerParameters) : CoroutineWorker(
             }
             val settings = Api.request("agent/settings", token = token)
             if (!settings.optBoolean("activityEnabled", false)) prefs.edit().putBoolean("activity_consent", false).apply()
+            if (prefs.getBoolean("activity_consent", false) && !UsageAccess.granted(applicationContext)) {
+                Api.request("agent/consent", "POST", token, JSONObject()
+                    .put("feature", "activity").put("granted", false)
+                    .put("noticeVersion", "2026-12-30").put("source", "on_device"))
+                prefs.edit().putBoolean("activity_consent", false).apply()
+            }
             pollCommands(token)
             if (prefs.getBoolean("activity_consent", false) && UsageAccess.granted(applicationContext)) syncUsage(token, prefs)
             Result.success()
