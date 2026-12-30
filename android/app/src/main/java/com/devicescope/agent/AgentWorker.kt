@@ -59,6 +59,8 @@ class AgentWorker(context: Context, params: WorkerParameters) : CoroutineWorker(
         val hourEnd = now / 3600000L * 3600000L
         val hourStart = hourEnd - 3600000L
         if (hourStart <= prefs.getLong("last_usage_hour", 0L)) return
+        // Allow Android's UsageStats service time to settle before finalizing a closed hour.
+        if (now - hourEnd < 10 * 60 * 1000L) return
         val pending = prefs.getString("pending_usage_batch", null)?.let { runCatching { JSONObject(it) }.getOrNull() }
         val batch = pending ?: run {
             val rows = UsageAccess.collectHourly(applicationContext, hourStart, hourEnd)
