@@ -33,6 +33,7 @@ class LocationTrackingService : Service() {
     private val io = Executors.newSingleThreadExecutor()
     private lateinit var locationManager: LocationManager
     private var listening = false
+    private var pendingCommandId: String? = null
 
     private val listener = object : LocationListener {
         override fun onLocationChanged(location: Location) {
@@ -70,7 +71,10 @@ class LocationTrackingService : Service() {
                     }
                 }.getOrDefault(true)
                 if (!enabled) handler.post { stopSelf() }
-                else handler.postDelayed(this, 60_000L)
+                else handler.post {
+                    if (!listening && startUpdates()) acknowledgeCommandIfNeeded()
+                    handler.postDelayed(this, 60_000L)
+                }
             }
         }
     }
@@ -94,11 +98,12 @@ class LocationTrackingService : Service() {
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        pendingCommandId = intent?.getStringExtra(EXTRA_COMMAND_ID) ?: pendingCommandId
         if (!isAuthorizedLocally() || !LocationAccess.granted(this)) {
             stopSelf(startId)
             return START_NOT_STICKY
         }
-        startUpdates()
+        if (startUpdates()) acknowledgeCommandIfNeeded()
         handler.removeCallbacks(settingsPoll)
         handler.post(settingsPoll)
         return START_NOT_STICKY
@@ -109,19 +114,29 @@ class LocationTrackingService : Service() {
         return prefs.getBoolean("location_consent", false) && prefs.getBoolean("emergency_received", false)
     }
 
-    private fun startUpdates() {
-        if (listening || !LocationAccess.granted(this)) return
-        if (ContextCompat.checkSelfPermission(this, Manifest.permission.ACCESS_FINE_LOCATION) != PackageManager.PERMISSION_GRANTED &&
-            ContextCompat.checkSelfPermission(this, Manifest.permission.ACCESS_COARSE_LOCATION) != PackageManager.PERMISSION_GRANTED) return
+    private fun startUpdates(): Boolean {
+        if (listening) return true
+        if (!LocationAccess.granted(this)) return false
+        val fineGranted = ContextCompat.checkSelfPermission(this, Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED
         val providers = runCatching { locationManager.getProviders(true) }.getOrDefault(emptyList())
-        val provider = when {
-            LocationManager.GPS_PROVIDER in providers -> LocationManager.GPS_PROVIDER
-            LocationManager.NETWORK_PROVIDER in providers -> LocationManager.NETWORK_PROVIDER
-            else -> null
-        } ?: return
-        runCatching {
+        val provider = if (fineGranted && LocationManager.GPS_PROVIDER in providers) LocationManager.GPS_PROVIDER
+            else LocationManager.NETWORK_PROVIDER.takeIf { it in providers }
+        if (provider == null) return false
+        return runCatching {
             locationManager.requestLocationUpdates(provider, 120_000L, 50f, listener, Looper.getMainLooper())
             listening = true
+            true
+        }.getOrDefault(false)
+    }
+
+    private fun acknowledgeCommandIfNeeded() {
+        val commandId = pendingCommandId ?: return
+        val token = SecureStore.read(this) ?: return
+        pendingCommandId = null
+        io.execute {
+            runCatching {
+                Api.request("agent/commands/ack", "POST", token, JSONObject().put("commandId", commandId))
+            }
         }
     }
 
@@ -146,9 +161,11 @@ class LocationTrackingService : Service() {
     companion object {
         private const val CHANNEL_ID = "devicescope_emergency_location"
         private const val NOTIFICATION_ID = 4102
+        private const val EXTRA_COMMAND_ID = "emergency_command_id"
 
-        fun start(context: Context) {
+        fun start(context: Context, commandId: String? = null) {
             val intent = Intent(context, LocationTrackingService::class.java)
+            if (commandId != null) intent.putExtra(EXTRA_COMMAND_ID, commandId)
             ContextCompat.startForegroundService(context, intent)
         }
 
