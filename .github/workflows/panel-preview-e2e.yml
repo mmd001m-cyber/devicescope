@@ -1,0 +1,206 @@
+name: Panel Preview E2E
+
+on:
+  push:
+    branches:
+      - work/auth-flow-hardening
+
+concurrency:
+  group: devicescope-preview-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  deploy-staging-user-manager:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Deploy User Manager before panel E2E
+        working-directory: cloudflare/user-manager
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: df224d51b8c368ccca08bca16b9374a2
+        run: |
+          npm install --no-package-lock --ignore-scripts
+          npx wrangler deploy --config wrangler.jsonc
+
+  deploy-staging-api:
+    needs: deploy-staging-user-manager
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Deploy SafeFam API before panel E2E
+        working-directory: cloudflare/safefam-api
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: df224d51b8c368ccca08bca16b9374a2
+        run: |
+          npm install --no-package-lock --ignore-scripts
+          npx wrangler deploy
+
+  deploy-pages-preview:
+    needs: [deploy-staging-user-manager, deploy-staging-api]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Deploy branch-specific Pages Preview with Worker proxy
+        working-directory: .
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: |
+          npx --yes wrangler@4 pages deploy web --project-name=devicescope-panel --branch=work/auth-flow-hardening --commit-dirty=true
+
+  panel-preview-e2e:
+    needs: deploy-pages-preview
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Install browser test runner
+        run: |
+          mkdir -p /tmp/panel-e2e
+          cd /tmp/panel-e2e
+          npm init -y
+          npm install playwright
+          npx playwright install --with-deps chromium
+      - name: Register, pair device, inspect panel, recover and log in
+        env:
+          PANEL_PREVIEW_URL: https://work-auth-flow-hardening.devicescope-panel.pages.dev
+        run: |
+          cd /tmp/panel-e2e
+          node --input-type=module <<'NODE'
+          import assert from 'node:assert/strict';
+          import { chromium } from 'playwright';
+
+          const browser = await chromium.launch({ headless: true });
+          const page = await browser.newPage();
+          page.setDefaultTimeout(30000);
+          let registrationError = '';
+          page.on('dialog', async dialog => {
+            registrationError = dialog.message();
+            console.log('BROWSER_DIALOG: ' + registrationError);
+            await dialog.dismiss();
+          });
+          page.on('response', async response => {
+            if (response.url().includes('/api/v1/auth/register')) {
+              console.log('REGISTER_HTTP: ' + response.status() + ' ' + (await response.text()).slice(0, 1000));
+            }
+          });
+          const username = 'e2e_' + Date.now().toString(36);
+          const password = 'DeviceScope-Preview-' + Date.now() + '!';
+          let recoveryCode = '';
+
+          try {
+            const response = await page.goto(process.env.PANEL_PREVIEW_URL, { waitUntil: 'domcontentloaded' });
+            assert.equal(response?.status(), 200, 'Panel preview must return HTTP 200');
+            const initialHtml = await page.content();
+            assert.ok(initialHtml.includes('حالت اضطراری سرقت'), 'User panel must expose the theft emergency page');
+            assert.ok(!initialHtml.includes('ورود مدیر') && !initialHtml.includes('admin-login'), 'Public user panel must not expose admin login');
+
+            await page.getByRole('button', { name: 'ایجاد حساب کاربری' }).first().click();
+            await page.locator('#regname').fill(username);
+            await page.locator('#pass1').fill(password);
+            await page.locator('#pass2').fill(password);
+            await page.getByRole('button', { name: 'دریافت کد بازیابی اکانت' }).click();
+            await page.waitForFunction(() => !document.querySelector('#recovery')?.classList.contains('hide') || document.querySelector('#regname')?.disabled, { timeout: 30000 }).catch(() => {});
+            if (registrationError) throw new Error('Registration failed: ' + registrationError);
+            recoveryCode = await page.locator('#codeA').inputValue();
+            assert.match(recoveryCode, /^[a-f0-9]{64}$/i, 'Registration must return a 64-character recovery code');
+            assert.equal(await page.locator('#codeB').count(), 0, 'Registration must show exactly one recovery code');
+            await page.locator('#saved').check();
+            await page.getByRole('button', { name: 'تکمیل ثبت‌نام' }).click();
+            await page.waitForFunction(() => document.querySelector('#dashboard')?.classList.contains('active'));
+
+            await page.getByRole('button', { name: 'دستگاه‌ها و گزارش‌ها' }).click();
+            await page.waitForFunction(() => document.querySelector('#workspace')?.classList.contains('active') && document.querySelector('#devices')?.classList.contains('active'));
+            await page.locator('#devices button').filter({ hasText: 'به‌روزرسانی' }).click();
+            await page.waitForFunction(() => document.querySelector('#deviceList')?.textContent.includes('دستگاهی متصل نیست.'));
+
+            await page.getByRole('button', { name: 'ساخت کد اتصال' }).click();
+            await page.waitForFunction(() => /[A-F0-9]{12}/.test(document.querySelector('#pairingResult')?.textContent || ''));
+            const pairingText = await page.locator('#pairingResult').textContent();
+            const pairingCode = pairingText.match(/[A-F0-9]{12}/)?.[0];
+            assert.ok(pairingCode, 'Panel must display a pairing code');
+
+            const paired = await page.evaluate(async code => {
+              const r = await fetch('/api/v1/pairing', {
+                method: 'POST',
+                headers: { 'content-type': 'application/json', 'x-requested-with': 'devicescope' },
+                body: JSON.stringify({ code, name: 'E2E Android', model: 'CI Device', androidVersion: '15' })
+              });
+              return { status: r.status, body: await r.json() };
+            }, pairingCode);
+            assert.equal(paired.status, 201, 'Pairing must create a device');
+            const device = paired.body.data;
+            assert.ok(device.deviceId && device.token);
+
+            await page.locator('#devices button').filter({ hasText: 'به‌روزرسانی' }).click();
+            await page.waitForFunction(() => document.querySelector('#deviceList')?.textContent.includes('E2E Android'));
+            await page.locator('#deviceList').getByRole('button', { name: 'جزئیات' }).click();
+            await page.waitForFunction(() => document.querySelector('#devicePermissions')?.textContent.includes('location'));
+
+            const sync = await page.evaluate(async token => {
+              const r = await fetch('/api/v1/agent/sync', {
+                method: 'POST',
+                headers: { 'content-type': 'application/json', 'x-requested-with': 'devicescope', authorization: 'Bearer ' + token },
+                body: JSON.stringify({
+                  batchId: crypto.randomUUID(),
+                  events: [{ clientEventId: crypto.randomUUID(), occurredAt: new Date().toISOString(), type: 'screen_on' }]
+                })
+              });
+              return { status: r.status, body: await r.json() };
+            }, device.token);
+            assert.equal(sync.status, 200);
+            assert.equal(sync.body.data.rejected, 1, 'Non-consented demo data must be rejected');
+            await page.locator('#deviceList').getByRole('button', { name: 'جزئیات' }).click();
+            await page.waitForFunction(() => document.querySelector('#deviceReport')?.textContent.includes('rejected'));
+
+            await page.getByRole('button', { name: 'خروج از حساب' }).click();
+            await page.getByRole('button', { name: 'بازیابی حساب / فراموشی رمز' }).click();
+            const newPassword = 'DeviceScope-Recovered-' + Date.now() + '!';
+            await page.locator('#recovername').fill(username);
+            await page.locator('#recovercode').fill(recoveryCode);
+            await page.locator('#recoverpass1').fill(newPassword);
+            await page.locator('#recoverpass2').fill(newPassword);
+            await page.getByRole('button', { name: 'بازیابی و تغییر رمز' }).click();
+            await page.waitForFunction(() => document.querySelector('#recoverResult')?.textContent.includes('رمز با موفقیت تغییر کرد'));
+            await page.getByRole('button', { name: 'بازگشت به ورود' }).click();
+            await page.locator('#loginname').fill(username);
+            await page.locator('#loginpassword').fill(newPassword);
+            await page.getByRole('button', { name: 'ورود به پنل کاربر' }).click();
+            await page.waitForFunction(() => document.querySelector('#dashboard')?.classList.contains('active'));
+            assert.ok((await page.locator('#dashboard').textContent()).includes('خوش آمدید'));
+            await page.getByRole('button', { name: 'حالت اضطراری سرقت' }).click();
+            await page.waitForFunction(() => document.querySelector('#theft')?.classList.contains('active'));
+            assert.ok((await page.locator('#theft').textContent()).includes('اعلام سرقت'));
+            const tokenPage = await browser.newPage();
+            const tokenResponse = await tokenPage.goto(process.env.PANEL_PREVIEW_URL + '/token-check.html', { waitUntil: 'domcontentloaded' });
+            assert.equal(tokenResponse?.status(), 200, 'Token check page must return HTTP 200');
+            assert.ok((await tokenPage.locator('h1').textContent()).includes('بررسی اعتبار توکن دستگاه'));
+            await tokenPage.locator('#token').fill(device.token);
+            await tokenPage.getByRole('button', { name: 'بررسی توکن' }).click();
+            await tokenPage.waitForFunction(() => document.querySelector('#result')?.classList.contains('ok'));
+            const health = await tokenPage.evaluate(async () => { const r = await fetch('/api/v1/health'); return { status: r.status, body: await r.json() }; });
+            assert.equal(health.status, 200, 'User Manager health endpoint must return HTTP 200');
+            assert.equal(health.body.data?.userManager, true, 'User Manager dependency must be healthy');
+
+            console.log('PASS: panel load, account registration, single recovery code, pairing, device list, permissions, sync rejection, account recovery and login.');
+          } finally {
+            await browser.close();
+          }
+          NODE

@@ -1,0 +1,106 @@
+name: Cloudflare auth tests
+on:
+  pull_request:
+    paths:
+      - "cloudflare/safefam-api/**"
+      - "cloudflare/user-manager/**"
+      - ".github/workflows/cloudflare-auth-tests.yml"
+  push:
+    branches: [work/auth-flow-hardening]
+    paths:
+      - "cloudflare/safefam-api/**"
+      - "cloudflare/user-manager/**"
+      - ".github/workflows/cloudflare-auth-tests.yml"
+permissions:
+  contents: read
+jobs:
+  worker-tests:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        directory: [cloudflare/safefam-api, cloudflare/user-manager]
+    defaults:
+      run:
+        working-directory: ${{ matrix.directory }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm install --no-package-lock --ignore-scripts
+      - run: npm test
+      - run: npx wrangler deploy --dry-run --outdir dist
+      - uses: actions/upload-artifact@v4
+        with:
+          name: worker-bundle-${{ matrix.directory == 'cloudflare/safefam-api' && 'api' || 'user-manager' }}
+          path: ${{ matrix.directory }}/dist
+          if-no-files-found: error
+
+  deploy-staging-user-manager:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/work/auth-flow-hardening'
+    needs: worker-tests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Deploy User Manager to isolated staging Worker
+        working-directory: cloudflare/user-manager
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: df224d51b8c368ccca08bca16b9374a2
+        run: |
+          npm install --no-package-lock --ignore-scripts
+          npx wrangler deploy --config wrangler.jsonc
+
+  deploy-staging-api:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/work/auth-flow-hardening'
+    needs: [worker-tests, deploy-staging-user-manager]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Deploy SafeFam API to isolated staging Worker
+        working-directory: cloudflare/safefam-api
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: df224d51b8c368ccca08bca16b9374a2
+        run: |
+          npm install --no-package-lock --ignore-scripts
+          npx wrangler deploy
+
+  staging-recovery-smoke-test:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/work/auth-flow-hardening'
+    needs: deploy-staging-api
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Verify deployed single-code recovery lifecycle
+        env:
+          PREVIEW_URL: https://safefam-staging.14aug1995.workers.dev
+        run: |
+          set -euo pipefail
+          health=$(curl -fsS "${PREVIEW_URL}/api/v1/health")
+          node -e 'const x=JSON.parse(process.argv[1]).data; if(x?.ok!==true||x?.userManager!==true) process.exit(1)' "$health"
+          username="ci_${GITHUB_RUN_ID}"
+          password="DeviceScope-Smoke-${GITHUB_RUN_ID}!"
+          cookie_jar="${RUNNER_TEMP}/devicescope-preview-cookies"
+          status=$(curl -sS -c "$cookie_jar" -o "${RUNNER_TEMP}/register-body" -w '%{http_code}' -X POST "${PREVIEW_URL}/api/v1/auth/register" -H 'content-type: application/json' -H 'x-requested-with: devicescope' --data "{\"username\":\"$username\",\"password\":\"$password\"}")
+          test "$status" = "201"
+          registration=$(cat "${RUNNER_TEMP}/register-body")
+          recovery_code=$(node -e 'const x=JSON.parse(process.argv[1]); if(x.data?.recoveryCodes?.length!==1) process.exit(1); process.stdout.write(x.data.recoveryCodes[0])' "$registration")
+          operation_id=$(node -e 'process.stdout.write(require("crypto").randomUUID())')
+          payload=$(node -e 'process.stdout.write(JSON.stringify({username:process.argv[1],recoveryCode:process.argv[2],newPassword:process.argv[3],operationId:process.argv[4]}))' "$username" "$recovery_code" "$password" "$operation_id")
+          recovered=$(curl -fsS -X POST "${PREVIEW_URL}/api/v1/auth/recover" -H 'content-type: application/json' -H 'x-requested-with: devicescope' --data "$payload")
+          replay=$(curl -fsS -X POST "${PREVIEW_URL}/api/v1/auth/recover" -H 'content-type: application/json' -H 'x-requested-with: devicescope' --data "$payload")
+          node -e 'const a=JSON.parse(process.argv[1]).data?.recoveryCodes; const b=JSON.parse(process.argv[2]).data?.recoveryCodes; if(!Array.isArray(a)||a.length!==1||JSON.stringify(a)!==JSON.stringify(b)) process.exit(1)' "$recovered" "$replay"
+          login=$(curl -fsS -c "$cookie_jar" -X POST "${PREVIEW_URL}/api/v1/auth/login" -H 'content-type: application/json' -H 'x-requested-with: devicescope' --data "{\"username\":\"$username\",\"password\":\"$password\"}")
+          node -e 'if(!JSON.parse(process.argv[1]).data?.username) process.exit(1)' "$login"
+          echo "PASS: deployed registration, single-code recovery, replay safety, and login."
