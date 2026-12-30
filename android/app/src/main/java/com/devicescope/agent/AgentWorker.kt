@@ -27,6 +27,9 @@ class AgentWorker(context: Context, params: WorkerParameters) : CoroutineWorker(
             }
             val settings = Api.request("agent/settings", token = token)
             if (!settings.optBoolean("activityEnabled", false)) prefs.edit().putBoolean("activity_consent", false).apply()
+            if (!settings.optBoolean("emergencyMode", false)) {
+                prefs.edit().putBoolean("emergency_received", false).remove("emergency_received_at").apply()
+            }
             if (prefs.getBoolean("activity_consent", false) && !UsageAccess.granted(applicationContext)) {
                 Api.request("agent/consent", "POST", token, JSONObject()
                     .put("feature", "activity").put("granted", false)
