@@ -275,6 +275,18 @@ export class SafeFamState {
         await this.state.storage.put("state", db);
         return response({ accepted: true, queuedForDevice: true, requestedAt: new Date(device.emergencyRequestedAt).toISOString(), deviceOnline: Date.now() - device.lastSeenAt <= 5 * 60 * 1000 });
       }
+      const emergencyStopMatch = path.match(/^devices\/([^/]+)\/emergency\/stop$/);
+      if (request.method === "POST" && emergencyStopMatch) {
+        const user = await this.sessionUser(request, db);
+        const device = db.devices[emergencyStopMatch[1]];
+        if (!device || device.userId !== user.id) throw new HttpError(404, "Device not found");
+        device.emergencyMode = false;
+        delete device.emergencyCommandId;
+        delete device.emergencyRequestedAt;
+        delete device.emergencyAcknowledgedAt;
+        await this.state.storage.put("state", db);
+        return response({ stopped: true, stoppedAt: new Date().toISOString(), queuedForDevice: true });
+      }
       const permissionsMatch = path.match(/^devices\/([^/]+)\/permissions$/);
       if (request.method === "GET" && permissionsMatch) {
         const user = await this.sessionUser(request, db);

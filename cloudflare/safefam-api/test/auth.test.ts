@@ -59,7 +59,7 @@ function harness(options: { malformedIssue?: boolean; failFinalizeOnce?: boolean
   } } };
   const worker = new SafeFamState(state as any, env as any);
   const call = (path: string, body?: unknown, cookie?: string) => worker.fetch(new Request("https://unit.test/api/v1/" + path, {
-    method: path === "auth/me" || path === "health" || path === "devices" || path === "agent/commands" || /^devices\/[^/]+\/(permissions|sync-status|emergency-report|usage-report)$/.test(path) ? "GET" : "POST",
+    method: path === "auth/me" || path === "health" || path === "devices" || path === "agent/commands" || path === "agent/settings" || /^devices\/[^/]+\/(permissions|sync-status|emergency-report|usage-report)$/.test(path) ? "GET" : "POST",
     headers: { "x-requested-with": "devicescope", ...(body === undefined ? {} : { "content-type": "application/json" }), ...(cookie?.startsWith("Bearer ") ? { authorization: cookie } : cookie ? { cookie } : {}) },
     ...(body === undefined ? {} : { body: JSON.stringify(body) })
   }));
@@ -240,6 +240,15 @@ test("device consent enables privacy-minimized app usage sync and emergency poll
   assert.equal((await ack.json() as any).data.acknowledged, true);
   const afterAck = await h.call("agent/commands", undefined, token);
   assert.deepEqual((await afterAck.json() as any).data.commands, []);
+
+  const stopped = await h.call(`devices/${device.deviceId}/emergency/stop`, {}, cookie);
+  assert.equal(stopped.status, 200);
+  assert.equal((await stopped.json() as any).data.stopped, true);
+  const stoppedReport = await h.call(`devices/${device.deviceId}/emergency-report`, undefined, cookie);
+  assert.equal((await stoppedReport.json() as any).data.emergencyMode, false);
+  const stoppedSettings = await h.call("agent/settings", undefined, token);
+  assert.equal((await stoppedSettings.json() as any).data.emergencyMode, false);
+  assert.deepEqual((await (await h.call("agent/commands", undefined, token)).json() as any).data.commands, []);
 
   const revoked = await h.call("agent/consent", {
     feature: "activity", granted: false, noticeVersion: "2026-12-30", source: "on_device"
