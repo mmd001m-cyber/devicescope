@@ -65,8 +65,12 @@ class MainActivity : Activity() {
                     status.text = "این دستگاه متصل نیست."
                 } else {
                     prefs.edit().putBoolean("activity_consent", false)
-                        .putBoolean("revoke_pending", true).putBoolean("unpair_pending", true).apply()
+                        .putBoolean("location_consent", false)
+                        .putBoolean("revoke_pending", true).putBoolean("location_revoke_pending", true)
+                        .putBoolean("unpair_pending", true).remove("pending_location_batch").apply()
                     consent.isChecked = false
+                    locationConsent.isChecked = false
+                    stopService(Intent(this@MainActivity, EmergencyLocationService::class.java))
                     scheduleWorker()
                     status.text = "جمع‌آوری محلی متوقف شد؛ ابطال توکن سرور پس از اتصال شبکه تکمیل می‌شود."
                 }
@@ -81,7 +85,12 @@ class MainActivity : Activity() {
         super.onResume()
         if (::status.isInitialized) {
             if (prefs.getBoolean("activity_consent", false) && !UsageAccess.granted(this)) revokeConsent()
-            if (prefs.getBoolean("location_consent", false) && !locationPermissionGranted()) disableLocationStandby()
+            if (prefs.getBoolean("location_consent", false) && !locationPermissionGranted()) {
+                disableLocationStandby()
+            } else if (prefs.getBoolean("location_consent", false)) {
+                val intent = Intent(this, EmergencyLocationService::class.java).setAction(EmergencyLocationService.ACTION_START)
+                ContextCompat.startForegroundService(this, intent)
+            }
             refreshStatus()
         }
     }
