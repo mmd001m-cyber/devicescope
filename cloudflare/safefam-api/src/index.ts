@@ -170,6 +170,7 @@ export class SafeFamState {
               existing.passwordFingerprint !== passwordFingerprint || existing.recoveryCodeFingerprint !== recoveryCodeFingerprint)
             throw new HttpError(409, "Recovery operation does not match the original request");
           if (existing.status === "finalizing") {
+            await userManager(this.env, "commit", { accountId: user.id, username, operationId });
             await userManager(this.env, "finalize", { accountId: user.id, username, operationId });
             existing.status = "finalized";
             await this.state.storage.put("state", db);
@@ -189,6 +190,7 @@ export class SafeFamState {
           recoveryCodes, status: "finalizing", createdAt: Date.now()
         };
         await this.state.storage.put("state", db);
+        await userManager(this.env, "commit", { accountId: user.id, username, operationId });
         await userManager(this.env, "finalize", { accountId: user.id, username, operationId });
         db.recoveryOperations[operationId].status = "finalized";
         await this.state.storage.put("state", db);
