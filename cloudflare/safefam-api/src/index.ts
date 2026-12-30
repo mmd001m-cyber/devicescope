@@ -268,6 +268,8 @@ export class SafeFamState {
         const user = await this.sessionUser(request, db);
         const device = db.devices[emergencyMatch[1]];
         if (!device || device.userId !== user.id) throw new HttpError(404, "Device not found");
+        if (device.consents.location?.granted !== true)
+          throw new HttpError(409, "Location consent must be granted on the device before emergency location can be armed");
         device.emergencyMode = true;
         device.emergencyRequestedAt = Date.now();
         device.emergencyCommandId = crypto.randomUUID();
@@ -387,6 +389,12 @@ export class SafeFamState {
           const decidedAt = Date.now();
           device.consents[String(b.feature)] = { granted: b.granted, decidedAt, noticeVersion: b.noticeVersion, source: "on_device" };
           if (!b.granted) {
+            if (b.feature === "location") {
+              device.emergencyMode = false;
+              delete device.emergencyCommandId;
+              delete device.emergencyRequestedAt;
+              delete device.emergencyAcknowledgedAt;
+            }
             device.records = device.records.filter(r => {
               if (r.feature !== b.feature) return true;
               const recorded = parseDate(r.recordedAt ?? r.occurredAt) ?? 0;
@@ -430,7 +438,10 @@ export class SafeFamState {
             if (!validUuid(id) || !timeAllowed || !uploadOpen || device.consents[feature]?.granted !== true) { rejected++; return; }
             if (device.seenIds.includes(id)) { duplicates++; return; }
             if (kind === "location") {
-              if (typeof row.latitude !== "number" || row.latitude < -90 || row.latitude > 90 || typeof row.longitude !== "number" || row.longitude < -180 || row.longitude > 180) { rejected++; return; }
+              if (device.emergencyMode !== true ||
+                  typeof row.latitude !== "number" || row.latitude < -90 || row.latitude > 90 ||
+                  typeof row.longitude !== "number" || row.longitude < -180 || row.longitude > 180 ||
+                  (row.accuracyM !== undefined && (typeof row.accuracyM !== "number" || !Number.isFinite(row.accuracyM) || row.accuracyM < 0 || row.accuracyM > 50000))) { rejected++; return; }
               device.records.push({ feature, type: kind, clientEventId: id, recordedAt: new Date(at).toISOString(), latitude: row.latitude, longitude: row.longitude, accuracyM: typeof row.accuracyM === "number" ? Math.max(0, Math.min(row.accuracyM, 100000)) : null });
             } else {
               if (row.type === "app_usage") {
