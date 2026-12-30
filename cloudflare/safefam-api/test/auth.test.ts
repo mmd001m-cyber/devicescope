@@ -63,7 +63,7 @@ function harness(options: { malformedIssue?: boolean; failFinalizeOnce?: boolean
   } } };
   const worker = new SafeFamState(state as any, env as any);
   const call = (path: string, body?: unknown, cookie?: string, adminToken?: string) => worker.fetch(new Request("https://unit.test/api/v1/" + path, {
-    method: path === "auth/me" || path === "health" || path === "devices" || path === "orders" || path === "licenses" || path === "support/tickets" || path === "admin/orders" || path === "admin/support/tickets" || path === "agent/commands" || path === "agent/settings" || /^devices\/[^/]+\/(permissions|sync-status|emergency-report|usage-report)$/.test(path) ? "GET" : "POST",
+    method: path === "auth/me" || path === "health" || path === "devices" || (path === "orders" && body === undefined) || path === "licenses" || (path === "support/tickets" && body === undefined) || path === "admin/orders" || path === "admin/support/tickets" || path === "agent/commands" || path === "agent/settings" || /^devices\/[^/]+\/(permissions|sync-status|emergency-report|usage-report)$/.test(path) ? "GET" : "POST",
     headers: { "x-requested-with": "devicescope", ...(body === undefined ? {} : { "content-type": "application/json" }), ...(adminToken ? { "x-admin-token": adminToken } : {}), ...(cookie?.startsWith("Bearer ") ? { authorization: cookie } : cookie ? { cookie } : {}) },
     ...(body === undefined ? {} : { body: JSON.stringify(body) })
   }));
