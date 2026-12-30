@@ -81,7 +81,7 @@ jobs:
           npx playwright install --with-deps chromium
       - name: Register, pair device, inspect panel, recover and log in
         env:
-          PANEL_PREVIEW_URL: https://${{ github.ref_name == 'work/auth-flow-hardening' && 'work-auth-flow-hardening' || 'work-complete-location-commerce-connectors-device-qa' }}.devicescope-panel.pages.dev
+          PANEL_PREVIEW_URL: https://${{ github.ref_name == 'work/auth-flow-hardening' && 'work-auth-flow-hardening' || 'work-complete-location-comme' }}.devicescope-panel.pages.dev
         run: |
           cd /tmp/panel-e2e
           node --input-type=module <<'NODE'
