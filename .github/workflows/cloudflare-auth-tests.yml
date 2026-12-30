@@ -47,7 +47,7 @@ jobs:
           password="DeviceScope-Smoke-${GITHUB_RUN_ID}!"
           cookie_jar="${RUNNER_TEMP}/devicescope-preview-cookies"
           health=$(curl -fsS "${PREVIEW_URL}/api/v1/health")
-          node -e 'const x=JSON.parse(process.argv[1]); if(x.ok!==true||x.userManager!==true) process.exit(1)' "$health"
+          node -e 'const x=JSON.parse(process.argv[1]).data; if(x?.ok!==true||x?.userManager!==true) process.exit(1)' "$health"
           register_status=$(curl -sS -c "$cookie_jar" -o "${RUNNER_TEMP}/register-body" -w '%{http_code}' -X POST "${PREVIEW_URL}/api/v1/auth/register" -H 'content-type: application/json' -H 'x-requested-with: devicescope' --data "{\"username\":\"$username\",\"password\":\"$password\"}")
           if [ "$register_status" != "201" ]; then echo "Registration returned HTTP $register_status"; cat "${RUNNER_TEMP}/register-body"; exit 1; fi
           registration=$(cat "${RUNNER_TEMP}/register-body")
