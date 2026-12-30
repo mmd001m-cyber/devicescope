@@ -96,7 +96,7 @@ export class UserManagerState {
           if (existing.status === "finalized") return json({ status: "finalized" });
           return json({ status: existing.status, recoveryCodes: existing.recoveryCodes });
         }
-        const reservation = Object.entries(db.operations).find(([, op]) => op.accountId === accountId && op.status === "prepared");
+        const reservation = Object.entries(db.operations).find(([, op]) => op.accountId === accountId && (op.status === "prepared" || op.status === "committed"));
         if (reservation) throw new HttpError(409, "Another recovery operation is already in progress");
         rate(db, accountId);
         const account = db.accounts[accountId];
