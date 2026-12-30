@@ -31,6 +31,30 @@ jobs:
       - run: npm install --no-package-lock --ignore-scripts
       - run: npm test
       - run: npx wrangler deploy --dry-run --outdir dist
+      - name: Smoke test isolated branch Preview
+        if: matrix.directory == 'cloudflare/safefam-api'
+        env:
+          PREVIEW_URL: https://work-auth-flow-hardening-safefam-staging.14aug1995.workers.dev
+        run: |
+          set -euo pipefail
+          username="ci_${GITHUB_RUN_ID}"
+          password="DeviceScope-Smoke-${GITHUB_RUN_ID}!"
+          cookie_jar="${RUNNER_TEMP}/devicescope-preview-cookies"
+          health=$(curl -fsS "${PREVIEW_URL}/api/v1/health")
+          node -e 'const x=JSON.parse(process.argv[1]); if(x.ok!==true) process.exit(1)' "$health"
+          registration=$(curl -fsS -c "$cookie_jar" -X POST "${PREVIEW_URL}/api/v1/auth/register" -H 'content-type: application/json' -H 'x-requested-with: devicescope' --data "{\"username\":\"$username\",\"password\":\"$password\"}")
+          recovery_code=$(node -e 'const x=JSON.parse(process.argv[1]); if(x.data?.recoveryCodes?.length!==2) process.exit(1); process.stdout.write(x.data.recoveryCodes[0])' "$registration")
+          operation_id=$(node -e 'process.stdout.write(require("crypto").randomUUID())')
+          payload=$(node -e 'process.stdout.write(JSON.stringify({username:process.argv[1],recoveryCode:process.argv[2],newPassword:process.argv[3],operationId:process.argv[4]}))' "$username" "$recovery_code" "$password" "$operation_id")
+          recovered=$(curl -fsS -X POST "${PREVIEW_URL}/api/v1/auth/recover" -H 'content-type: application/json' -H 'x-requested-with: devicescope' --data "$payload")
+          replay=$(curl -fsS -X POST "${PREVIEW_URL}/api/v1/auth/recover" -H 'content-type: application/json' -H 'x-requested-with: devicescope' --data "$payload")
+          node -e 'const a=JSON.parse(process.argv[1]).data?.recoveryCodes; const b=JSON.parse(process.argv[2]).data?.recoveryCodes; if(!Array.isArray(a)||a.length!==2||JSON.stringify(a)!==JSON.stringify(b)) process.exit(1)' "$recovered" "$replay"
+          login=$(curl -fsS -c "$cookie_jar" -X POST "${PREVIEW_URL}/api/v1/auth/login" -H 'content-type: application/json' -H 'x-requested-with: devicescope' --data "{\"username\":\"$username\",\"password\":\"$password\"}")
+          node -e 'if(!JSON.parse(process.argv[1]).data?.username) process.exit(1)' "$login"
+          curl -fsS -b "$cookie_jar" -c "$cookie_jar" -X POST "${PREVIEW_URL}/api/v1/auth/logout-all" -H 'content-type: application/json' -H 'x-requested-with: devicescope' --data '{}'
+          status=$(curl -sS -o /dev/null -w '%{http_code}' -b "$cookie_jar" "${PREVIEW_URL}/api/v1/auth/me")
+          test "$status" = "401"
+          echo "Preview health, registration, recovery replay, login, and logout-all passed."
       - uses: actions/upload-artifact@v4
         with:
           name: worker-bundle-${{ matrix.directory == 'cloudflare/safefam-api' && 'api' || 'user-manager' }}
