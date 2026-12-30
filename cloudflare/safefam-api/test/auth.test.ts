@@ -7,13 +7,17 @@ class MemoryStorage {
   async get<T>(_key: string): Promise<T | undefined> { return this.value as T | undefined; }
   async put<T>(_key: string, value: T): Promise<void> { this.value = structuredClone(value); }
 }
-function harness(options: { malformedIssue?: boolean; failFinalizeOnce?: boolean } = {}) {
+function harness(options: { malformedIssue?: boolean; failFinalizeOnce?: boolean; adminApiToken?: string; licenseSigningSecret?: string; requireLicenseForPairing?: boolean } = {}) {
   const storage = new MemoryStorage();
   const state = { storage, async blockConcurrencyWhile<T>(fn: () => Promise<T>) { return fn(); } };
   const accounts = new Map<string, { username: string; codes: string[] }>();
   const operations = new Map<string, { accountId: string; username: string; recoveryCode: string; codes: string[]; committed: boolean; finalized: boolean }>();
   let failFinalize = options.failFinalizeOnce === true;
-  const env = { USER_MANAGER: { fetch: async (req: Request) => {
+  const env = {
+    ADMIN_API_TOKEN: options.adminApiToken,
+    LICENSE_SIGNING_SECRET: options.licenseSigningSecret,
+    REQUIRE_LICENSE_FOR_PAIRING: options.requireLicenseForPairing ? "true" : "false",
+    USER_MANAGER: { fetch: async (req: Request) => {
     const path = new URL(req.url).pathname.replace(/^\/+/, "");
     const payload = await req.json() as any;
     if (path === "health") return new Response(JSON.stringify({ data: { ok: true } }));
@@ -58,9 +62,9 @@ function harness(options: { malformedIssue?: boolean; failFinalizeOnce?: boolean
     return new Response(JSON.stringify({ message: "Not found" }), { status: 404 });
   } } };
   const worker = new SafeFamState(state as any, env as any);
-  const call = (path: string, body?: unknown, cookie?: string) => worker.fetch(new Request("https://unit.test/api/v1/" + path, {
-    method: path === "auth/me" || path === "health" || path === "devices" || path === "agent/commands" || path === "agent/settings" || /^devices\/[^/]+\/(permissions|sync-status|emergency-report|usage-report)$/.test(path) ? "GET" : "POST",
-    headers: { "x-requested-with": "devicescope", ...(body === undefined ? {} : { "content-type": "application/json" }), ...(cookie?.startsWith("Bearer ") ? { authorization: cookie } : cookie ? { cookie } : {}) },
+  const call = (path: string, body?: unknown, cookie?: string, adminToken?: string) => worker.fetch(new Request("https://unit.test/api/v1/" + path, {
+    method: path === "auth/me" || path === "health" || path === "devices" || (path === "orders" && body === undefined) || path === "licenses" || (path === "support/tickets" && body === undefined) || path === "admin/orders" || path === "admin/support/tickets" || path === "agent/commands" || path === "agent/settings" || /^devices\/[^/]+\/(permissions|sync-status|emergency-report|usage-report)$/.test(path) ? "GET" : "POST",
+    headers: { "x-requested-with": "devicescope", ...(body === undefined ? {} : { "content-type": "application/json" }), ...(adminToken ? { "x-admin-token": adminToken } : {}), ...(cookie?.startsWith("Bearer ") ? { authorization: cookie } : cookie ? { cookie } : {}) },
     ...(body === undefined ? {} : { body: JSON.stringify(body) })
   }));
   return { call };
@@ -226,6 +230,13 @@ test("device consent enables privacy-minimized app usage sync and emergency poll
   assert.equal(usageData.apps[0].packageName, "com.example.reader");
   assert.equal(usageData.apps[0].totalForegroundMs, 120000);
 
+  const emergencyWithoutLocationConsent = await h.call(`devices/${device.deviceId}/emergency`, {}, cookie);
+  assert.equal(emergencyWithoutLocationConsent.status, 409, "emergency location cannot start without explicit on-device location consent");
+  const locationConsent = await h.call("agent/consent", {
+    feature: "location", granted: true, noticeVersion: "2026-12-30", source: "on_device"
+  }, token);
+  assert.equal(locationConsent.status, 200);
+
   const emergency = await h.call(`devices/${device.deviceId}/emergency`, {}, cookie);
   assert.equal(emergency.status, 200);
   const polled = await h.call("agent/commands", undefined, token);
@@ -233,11 +244,22 @@ test("device consent enables privacy-minimized app usage sync and emergency poll
   const commands = (await polled.json() as any).data.commands;
   assert.equal(commands.length, 1);
   assert.equal(commands[0].type, "emergency_mode");
-  assert.equal(commands[0].locationAllowed, false);
+  assert.equal(commands[0].locationAllowed, true);
 
   const ack = await h.call("agent/commands/ack", { commandId: commands[0].id }, token);
   assert.equal(ack.status, 200);
   assert.equal((await ack.json() as any).data.acknowledged, true);
+  const locationBatch = await h.call("agent/sync", {
+    batchId: "823e4567-e89b-42d3-a456-426614174000",
+    locations: [{
+      clientEventId: "923e4567-e89b-42d3-a456-426614174000",
+      recordedAt: new Date().toISOString(), latitude: 52.52, longitude: 13.405, accuracyM: 18
+    }]
+  }, token);
+  assert.equal((await locationBatch.json() as any).data.accepted, 1, "consented location is accepted only during emergency mode");
+  const locationReport = await h.call(`devices/${device.deviceId}/emergency-report`, undefined, cookie);
+  assert.equal((await locationReport.json() as any).data.lastLocation.latitude, 52.52);
+
   const afterAck = await h.call("agent/commands", undefined, token);
   assert.deepEqual((await afterAck.json() as any).data.commands, []);
 
@@ -249,6 +271,14 @@ test("device consent enables privacy-minimized app usage sync and emergency poll
   const stoppedSettings = await h.call("agent/settings", undefined, token);
   assert.equal((await stoppedSettings.json() as any).data.emergencyMode, false);
   assert.deepEqual((await (await h.call("agent/commands", undefined, token)).json() as any).data.commands, []);
+  const locationAfterStop = await h.call("agent/sync", {
+    batchId: "a23e4567-e89b-42d3-a456-426614174000",
+    locations: [{
+      clientEventId: "b23e4567-e89b-42d3-a456-426614174000",
+      recordedAt: new Date().toISOString(), latitude: 52.521, longitude: 13.406, accuracyM: 20
+    }]
+  }, token);
+  assert.equal((await locationAfterStop.json() as any).data.rejected, 1, "location uploads are rejected immediately after emergency stop");
 
   const revoked = await h.call("agent/consent", {
     feature: "activity", granted: false, noticeVersion: "2026-12-30", source: "on_device"
@@ -283,4 +313,65 @@ test("device consent enables privacy-minimized app usage sync and emergency poll
   assert.equal(revokedToken.status, 401, "unpairing invalidates the device token");
   const devices = await h.call("devices", undefined, cookie);
   assert.equal((await devices.json() as any).data[0].connectionStatus, "revoked");
+});
+
+
+test("orders, signed license issuance, seat enforcement, and support tickets are server-backed", async () => {
+  const adminToken = "admin-secret-for-tests-0123456789";
+  const signingSecret = "license-signing-secret-for-tests-0123456789";
+  const h = harness({ adminApiToken: adminToken, licenseSigningSecret: signingSecret, requireLicenseForPairing: true });
+  const registered = await h.call("auth/register", validUser);
+  const cookie = registered.headers.get("set-cookie")!.split(";")[0];
+
+  const unauthorized = await h.call("admin/orders");
+  assert.equal(unauthorized.status, 401);
+
+  const created = await h.call("orders", { planId: "starter", seats: 1, termDays: 30 }, cookie);
+  assert.equal(created.status, 201);
+  const order = (await created.json() as any).data.order;
+  assert.equal(order.status, "awaiting_quote");
+
+  const quote = await h.call(`admin/orders/${order.id}/quote`, { amountMinor: 125000, currency: "IRR" }, undefined, adminToken);
+  assert.equal(quote.status, 200);
+  assert.equal((await quote.json() as any).data.order.status, "awaiting_payment");
+
+  const payment = await h.call(`orders/${order.id}/payment`, { reference: "BANK-REF-2026-001" }, cookie);
+  assert.equal(payment.status, 200);
+  assert.equal((await payment.json() as any).data.order.status, "pending_review");
+
+  const approved = await h.call(`admin/orders/${order.id}/approve`, {}, undefined, adminToken);
+  assert.equal(approved.status, 200);
+  const licenseCode = (await approved.json() as any).data.licenseCode;
+  assert.match(licenseCode, /^[0-9a-f-]{36}\.[0-9a-f]{64}$/i);
+
+  const replay = await h.call(`admin/orders/${order.id}/approve`, {}, undefined, adminToken);
+  assert.equal((await replay.json() as any).data.licenseCode, licenseCode, "license code is deterministically re-issued without storing plaintext");
+
+  const pairingCodeResponse = await h.call("devices/pairing-code", {}, cookie);
+  const pairingCode = (await pairingCodeResponse.json() as any).data.code;
+  const beforeRedeem = await h.call("pairing", { code: pairingCode, name: "Licensed Device", model: "Test", androidVersion: "15" });
+  assert.equal(beforeRedeem.status, 402, "production pairing is blocked until license redemption");
+
+  const redeemed = await h.call("licenses/redeem", { code: licenseCode }, cookie);
+  assert.equal(redeemed.status, 200);
+  assert.equal((await redeemed.json() as any).data.redeemed, true);
+
+  const usablePairingCode = await h.call("devices/pairing-code", {}, cookie);
+  const usableCode = (await usablePairingCode.json() as any).data.code;
+  const paired = await h.call("pairing", { code: usableCode, name: "Licensed Device", model: "Test", androidVersion: "15" });
+  assert.equal(paired.status, 201);
+  const secondCodeResponse = await h.call("devices/pairing-code", {}, cookie);
+  const secondCode = (await secondCodeResponse.json() as any).data.code;
+  const overSeat = await h.call("pairing", { code: secondCode, name: "Second Device", model: "Test", androidVersion: "15" });
+  assert.equal(overSeat.status, 409, "license seat limits are enforced on device pairing");
+
+  const ticket = await h.call("support/tickets", { subject: "Activation help", message: "Please help me activate my licensed device." }, cookie);
+  assert.equal(ticket.status, 201);
+  const ticketId = (await ticket.json() as any).data.ticket.id;
+  const reply = await h.call(`admin/support/tickets/${ticketId}/reply`, { reply: "Your license is active. Please try pairing again." }, undefined, adminToken);
+  assert.equal(reply.status, 200);
+  const userTickets = await h.call("support/tickets", undefined, cookie);
+  const userTicket = (await userTickets.json() as any).data[0];
+  assert.equal(userTicket.status, "answered");
+  assert.match(userTicket.reply, /license is active/);
 });

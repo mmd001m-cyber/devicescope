@@ -59,3 +59,17 @@ Existing event types `screen_on`, `screen_off`, `boot`, and `permission_changed`
 The development branch contains a Kotlin Android companion with pairing, Keystore-backed token storage, an on-device activity-consent control, Usage Access checks, hourly `UsageStatsManager` aggregation, a persistent retry batch, WorkManager scheduling, emergency-command receipt/acknowledgement, and consent revocation/unpair handling. The API accepts consented `app_usage` events and exposes per-package usage summaries to the user panel.
 
 The Android client does **not** collect location yet. Although the API has location-consent and location-record support, no Android runtime/background location permission flow or location collector is implemented. The emergency stop endpoint only clears server-side emergency state; it is not proof that a location collector has been started or stopped on a device. Emergency command acknowledgement is only proof of receipt, not proof of location tracking. Messaging-platform integrations are not implemented. CI APK compilation is not a substitute for testing on physical Android devices and OEM variants. Staging CI is not a production release.
+
+
+## Emergency location foreground service (implemented in the feature branch)
+
+The Android client now has a user-started `EmergencyLocationService`:
+
+- The user must explicitly check the location-consent control on the device, grant coarse/fine location and notification permission, and start standby while MainActivity is visible.
+- The service runs as a location foreground service with an ongoing notification and a stop action. It does not collect coordinates in standby.
+- It polls `GET /agent/settings`. It begins location updates only when both `locationEnabled` and `emergencyMode` are true.
+- Coordinates are queued with stable batch/event UUIDs and sent through `POST /agent/sync` in the `locations` array.
+- The API now requires active location consent and active emergency mode for every location upload. Stopping emergency mode or revoking location consent makes subsequent uploads fail validation.
+- Local stop immediately stops the service and queues server consent revocation for retry.
+
+Important Android limitation: the service must be armed by the user before the device is lost. Android 12+ restricts starting location foreground services from the background; the app does not request `ACCESS_BACKGROUND_LOCATION` and does not attempt to bypass that restriction. Remote activation cannot start a service that was not already armed. The persistent notification makes standby visible and can be used to stop it.

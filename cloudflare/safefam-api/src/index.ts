@@ -1,3 +1,5 @@
+import { notifySupportChannels, type MessagingEnv } from "./integrations";
+
 interface DurableStorage {
   get<T>(key: string): Promise<T | undefined>;
   put<T>(key: string, value: T): Promise<void>;
@@ -6,7 +8,10 @@ interface DurableState {
   storage: DurableStorage;
   blockConcurrencyWhile<T>(callback: () => Promise<T>): Promise<T>;
 }
-interface Env {
+interface Env extends MessagingEnv {
+  ADMIN_API_TOKEN?: string;
+  LICENSE_SIGNING_SECRET?: string;
+  REQUIRE_LICENSE_FOR_PAIRING?: string;
   STATE: {
     idFromName(name: string): unknown;
     get(id: unknown): { fetch(request: Request): Promise<Response> };
@@ -17,10 +22,13 @@ type User = { id: string; username: string; salt: string; passwordHash: string; 
 type Session = { userId: string; expiresAt: number };
 type PairCode = { userId: string; demo: boolean; expiresAt: number };
 type Consent = { granted: boolean; decidedAt: number; noticeVersion: string; source: "on_device" };
-type DeviceRecord = { id: string; userId: string; owner: string; name: string; model: string; androidVersion: string; tokenHash: string; demo: boolean; demoStartedAt?: number; demoEndsAt?: number; consents: Record<string, Consent>; records: Array<Record<string, unknown>>; seenIds: string[]; batches: string[]; syncLogs?: Array<{ status: string; accepted: number; rejected: number; startedAt: number; finishedAt: number }>; lastSeenAt: number; lastSyncAt?: number; emergencyMode?: boolean; emergencyRequestedAt?: number; emergencyCommandId?: string; emergencyAcknowledgedAt?: number; revokedAt?: number };
+type DeviceRecord = { id: string; userId: string; owner: string; name: string; model: string; androidVersion: string; tokenHash: string; demo: boolean; licenseId?: string; demoStartedAt?: number; demoEndsAt?: number; consents: Record<string, Consent>; records: Array<Record<string, unknown>>; seenIds: string[]; batches: string[]; syncLogs?: Array<{ status: string; accepted: number; rejected: number; startedAt: number; finishedAt: number }>; lastSeenAt: number; lastSyncAt?: number; emergencyMode?: boolean; emergencyRequestedAt?: number; emergencyCommandId?: string; emergencyAcknowledgedAt?: number; revokedAt?: number };
 type RecoveryOperation = { userId: string; username: string; passwordFingerprint: string; recoveryCodeFingerprint: string; recoveryCodes: string[]; status: "finalizing" | "finalized"; createdAt: number };
-type Store = { users: Record<string, User>; sessions: Record<string, Session>; pairCodes: Record<string, PairCode>; devices: Record<string, DeviceRecord>; rates: Record<string, number[]>; recoveryOperations: Record<string, RecoveryOperation> };
-const EMPTY: Store = { users: {}, sessions: {}, pairCodes: {}, devices: {}, rates: {}, recoveryOperations: {} };
+type SupportTicket = { id: string; userId: string; username: string; subject: string; message: string; status: "open" | "answered" | "closed"; createdAt: number; updatedAt: number; reply?: string };
+type Order = { id: string; userId: string; username: string; planId: "starter" | "professional" | "complete"; seats: number; termDays: 30 | 90 | 180 | 365; amountMinor?: number; currency?: string; status: "awaiting_quote" | "awaiting_payment" | "pending_review" | "approved" | "rejected"; paymentReference?: string; createdAt: number; updatedAt: number; licenseId?: string };
+type LicenseRecord = { id: string; orderId: string; userId: string; planId: string; seats: number; termDays: number; issuedAt: number; expiresAt: number; redeemedAt?: number; redeemedByUserId?: string };
+type Store = { users: Record<string, User>; sessions: Record<string, Session>; pairCodes: Record<string, PairCode>; devices: Record<string, DeviceRecord>; rates: Record<string, number[]>; recoveryOperations: Record<string, RecoveryOperation>; supportTickets: Record<string, SupportTicket>; orders: Record<string, Order>; licenses: Record<string, LicenseRecord> };
+const EMPTY: Store = { users: {}, sessions: {}, pairCodes: {}, devices: {}, rates: {}, recoveryOperations: {}, supportTickets: {}, orders: {}, licenses: {} };
 const encoder = new TextEncoder();
 const JSON_HEADERS = { "content-type": "application/json; charset=utf-8", "cache-control": "no-store", "x-content-type-options": "nosniff" };
 const API_BASE = "/api/v1/";
@@ -106,6 +114,15 @@ async function userManager(env: Env, path: string, payload: Record<string, unkno
   return data;
 }
 function parseDate(value: unknown): number | null { if (typeof value !== "string") return null; const n = Date.parse(value); return Number.isFinite(n) ? n : null; }
+function adminAuthorized(request: Request, env: Env): boolean {
+  const configured = env.ADMIN_API_TOKEN, supplied = request.headers.get("x-admin-token") ?? "";
+  if (!configured || !supplied) return false;
+  return constantEqual(encoder.encode(configured), encoder.encode(supplied));
+}
+async function signLicenseId(id: string, secret: string): Promise<string> {
+  const key = await crypto.subtle.importKey("raw", encoder.encode(secret), { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
+  return hex(new Uint8Array(await crypto.subtle.sign("HMAC", key, encoder.encode(id))));
+}
 
 export class SafeFamState {
   constructor(private state: DurableState, private env: Env) {}
@@ -115,6 +132,9 @@ export class SafeFamState {
   private async handle(request: Request): Promise<Response> {
     let db = { ...structuredClone(EMPTY), ...((await this.state.storage.get<Store>("state")) ?? {}) };
     db.recoveryOperations ??= {};
+    db.supportTickets ??= {};
+    db.orders ??= {};
+    db.licenses ??= {};
     prune(db);
     const url = new URL(request.url);
     const path = url.pathname.startsWith(API_BASE) ? url.pathname.slice(API_BASE.length) : url.pathname;
@@ -227,6 +247,169 @@ export class SafeFamState {
         }));
         return response(devices);
       }
+      // User-facing commercial order and support APIs.
+      if (request.method === "POST" && path === "orders") {
+        const user = await this.sessionUser(request, db);
+        hit(db, "order:" + user.id, 10, 60 * 60 * 1000);
+        const b = await body(request);
+        const plans = ["starter", "professional", "complete"];
+        const terms = [30, 90, 180, 365];
+        if (!plans.includes(String(b.planId)) || !Number.isInteger(b.seats) || Number(b.seats) < 1 || Number(b.seats) > 50 ||
+            !terms.includes(Number(b.termDays)))
+          throw new HttpError(400, "Invalid plan, seat count, or term");
+        const id = crypto.randomUUID(), now = Date.now();
+        const order: Order = {
+          id, userId: user.id, username: user.username, planId: b.planId as Order["planId"],
+          seats: Number(b.seats), termDays: Number(b.termDays) as Order["termDays"],
+          status: "awaiting_quote", createdAt: now, updatedAt: now
+        };
+        db.orders[id] = order;
+        await this.state.storage.put("state", db);
+        return response({ order }, 201);
+      }
+      if (request.method === "GET" && path === "orders") {
+        const user = await this.sessionUser(request, db);
+        return response(Object.values(db.orders).filter(o => o.userId === user.id).sort((a, b) => b.createdAt - a.createdAt));
+      }
+      const paymentMatch = path.match(/^orders\/([^/]+)\/payment$/);
+      if (request.method === "POST" && paymentMatch) {
+        const user = await this.sessionUser(request, db);
+        const order = db.orders[paymentMatch[1]];
+        if (!order || order.userId !== user.id) throw new HttpError(404, "Order not found");
+        if (order.status !== "awaiting_payment") throw new HttpError(409, "Order is not awaiting payment");
+        const b = await body(request);
+        if (typeof b.reference !== "string" || b.reference.trim().length < 4 || b.reference.trim().length > 120)
+          throw new HttpError(400, "A valid bank transaction reference is required");
+        order.paymentReference = b.reference.trim();
+        order.status = "pending_review";
+        order.updatedAt = Date.now();
+        await this.state.storage.put("state", db);
+        const deliveries = await notifySupportChannels(this.env, `DeviceScope payment review: order ${order.id}; user ${order.username}; plan ${order.planId}; seats ${order.seats}; term ${order.termDays}d; reference ${order.paymentReference}`);
+        return response({ submitted: true, order, notifications: deliveries });
+      }
+      if (request.method === "GET" && path === "licenses") {
+        const user = await this.sessionUser(request, db);
+        const licenses = Object.values(db.licenses).filter(l => l.userId === user.id).map(l => ({
+          id: l.id, orderId: l.orderId, planId: l.planId, seats: l.seats,
+          issuedAt: new Date(l.issuedAt).toISOString(), expiresAt: new Date(l.expiresAt).toISOString(),
+          redeemed: !!l.redeemedAt, active: l.expiresAt > Date.now()
+        }));
+        return response(licenses);
+      }
+      if (request.method === "POST" && path === "licenses/redeem") {
+        const user = await this.sessionUser(request, db);
+        const b = await body(request);
+        if (typeof b.code !== "string" || !/^([0-9a-f-]{36})\.([0-9a-f]{64})$/i.test(b.code))
+          throw new HttpError(400, "Invalid license code");
+        const [id, signature] = b.code.split(".");
+        const license = db.licenses[id];
+        if (!license || license.userId !== user.id || !this.env.LICENSE_SIGNING_SECRET)
+          throw new HttpError(401, "Invalid license code for this account");
+        const expected = await signLicenseId(id, this.env.LICENSE_SIGNING_SECRET);
+        if (!constantEqual(encoder.encode(signature.toLowerCase()), encoder.encode(expected)) || license.expiresAt <= Date.now())
+          throw new HttpError(401, "Invalid or expired license code");
+        if (license.redeemedByUserId && license.redeemedByUserId !== user.id) throw new HttpError(409, "License is already bound to another account");
+        license.redeemedAt ??= Date.now();
+        license.redeemedByUserId = user.id;
+        await this.state.storage.put("state", db);
+        return response({ redeemed: true, licenseId: id, seats: license.seats, expiresAt: new Date(license.expiresAt).toISOString() });
+      }
+      if (request.method === "POST" && path === "support/tickets") {
+        const user = await this.sessionUser(request, db);
+        hit(db, "support:" + user.id, 10, 60 * 60 * 1000);
+        const b = await body(request);
+        if (typeof b.subject !== "string" || b.subject.trim().length < 4 || b.subject.trim().length > 120 ||
+            typeof b.message !== "string" || b.message.trim().length < 10 || b.message.trim().length > 4000)
+          throw new HttpError(400, "Subject and message are required");
+        const now = Date.now(), id = crypto.randomUUID();
+        const ticket: SupportTicket = {
+          id, userId: user.id, username: user.username, subject: b.subject.trim(),
+          message: b.message.trim(), status: "open", createdAt: now, updatedAt: now
+        };
+        db.supportTickets[id] = ticket;
+        await this.state.storage.put("state", db);
+        const notifications = await notifySupportChannels(this.env,
+          `DeviceScope support ticket ${id}\nUser: ${user.username}\nSubject: ${ticket.subject}\nMessage: ${ticket.message}`);
+        return response({ ticket, notifications }, 201);
+      }
+      if (request.method === "GET" && path === "support/tickets") {
+        const user = await this.sessionUser(request, db);
+        return response(Object.values(db.supportTickets).filter(t => t.userId === user.id).sort((a, b) => b.createdAt - a.createdAt));
+      }
+
+      // Secret-protected administrative operations. The admin token is never returned to the browser.
+      if (request.method === "GET" && path === "admin/orders") {
+        if (!adminAuthorized(request, this.env)) throw new HttpError(401, "Admin authentication required");
+        return response(Object.values(db.orders).sort((a, b) => b.createdAt - a.createdAt));
+      }
+      const quoteMatch = path.match(/^admin\/orders\/([^/]+)\/quote$/);
+      if (request.method === "POST" && quoteMatch) {
+        if (!adminAuthorized(request, this.env)) throw new HttpError(401, "Admin authentication required");
+        const order = db.orders[quoteMatch[1]];
+        if (!order) throw new HttpError(404, "Order not found");
+        if (order.status !== "awaiting_quote") throw new HttpError(409, "Order is not awaiting a quote");
+        const b = await body(request);
+        if (!Number.isSafeInteger(b.amountMinor) || Number(b.amountMinor) < 1 || Number(b.amountMinor) > 100000000000 ||
+            typeof b.currency !== "string" || !/^[A-Z]{3}$/.test(b.currency))
+          throw new HttpError(400, "Invalid quote amount or currency");
+        order.amountMinor = Number(b.amountMinor);
+        order.currency = b.currency;
+        order.status = "awaiting_payment";
+        order.updatedAt = Date.now();
+        await this.state.storage.put("state", db);
+        return response({ order });
+      }
+      const approveMatch = path.match(/^admin\/orders\/([^/]+)\/approve$/);
+      if (request.method === "POST" && approveMatch) {
+        if (!adminAuthorized(request, this.env)) throw new HttpError(401, "Admin authentication required");
+        if (!this.env.LICENSE_SIGNING_SECRET || this.env.LICENSE_SIGNING_SECRET.length < 32)
+          throw new HttpError(503, "License signing secret is not configured");
+        const order = db.orders[approveMatch[1]];
+        if (!order) throw new HttpError(404, "Order not found");
+        if (order.status === "approved" && order.licenseId) {
+          const existingCode = order.licenseId + "." + await signLicenseId(order.licenseId, this.env.LICENSE_SIGNING_SECRET);
+          return response({ approved: true, replayed: true, licenseCode: existingCode });
+        }
+        if (order.status !== "pending_review") throw new HttpError(409, "Order payment is not awaiting review");
+        const id = crypto.randomUUID(), now = Date.now();
+        db.licenses[id] = {
+          id, orderId: order.id, userId: order.userId, planId: order.planId,
+          seats: order.seats, termDays: order.termDays, issuedAt: now,
+          expiresAt: now + order.termDays * 24 * 60 * 60 * 1000
+        };
+        order.licenseId = id;
+        order.status = "approved";
+        order.updatedAt = now;
+        await this.state.storage.put("state", db);
+        return response({ approved: true, licenseCode: id + "." + await signLicenseId(id, this.env.LICENSE_SIGNING_SECRET) });
+      }
+      const rejectMatch = path.match(/^admin\/orders\/([^/]+)\/reject$/);
+      if (request.method === "POST" && rejectMatch) {
+        if (!adminAuthorized(request, this.env)) throw new HttpError(401, "Admin authentication required");
+        const order = db.orders[rejectMatch[1]];
+        if (!order) throw new HttpError(404, "Order not found");
+        if (order.status !== "pending_review") throw new HttpError(409, "Order is not awaiting review");
+        order.status = "rejected"; order.updatedAt = Date.now();
+        await this.state.storage.put("state", db);
+        return response({ rejected: true, order });
+      }
+      if (request.method === "GET" && path === "admin/support/tickets") {
+        if (!adminAuthorized(request, this.env)) throw new HttpError(401, "Admin authentication required");
+        return response(Object.values(db.supportTickets).sort((a, b) => b.createdAt - a.createdAt));
+      }
+      const replyMatch = path.match(/^admin\/support\/tickets\/([^/]+)\/reply$/);
+      if (request.method === "POST" && replyMatch) {
+        if (!adminAuthorized(request, this.env)) throw new HttpError(401, "Admin authentication required");
+        const ticket = db.supportTickets[replyMatch[1]];
+        if (!ticket) throw new HttpError(404, "Ticket not found");
+        const b = await body(request);
+        if (typeof b.reply !== "string" || b.reply.trim().length < 2 || b.reply.trim().length > 4000)
+          throw new HttpError(400, "Reply is required");
+        ticket.reply = b.reply.trim(); ticket.status = "answered"; ticket.updatedAt = Date.now();
+        await this.state.storage.put("state", db);
+        return response({ ticket });
+      }
+
       const usageReportMatch = path.match(/^devices\/([^/]+)\/usage-report$/);
       if (request.method === "GET" && usageReportMatch) {
         const user = await this.sessionUser(request, db);
@@ -268,6 +451,8 @@ export class SafeFamState {
         const user = await this.sessionUser(request, db);
         const device = db.devices[emergencyMatch[1]];
         if (!device || device.userId !== user.id) throw new HttpError(404, "Device not found");
+        if (device.consents.location?.granted !== true)
+          throw new HttpError(409, "Location consent must be granted on the device before emergency location can be armed");
         device.emergencyMode = true;
         device.emergencyRequestedAt = Date.now();
         device.emergencyCommandId = crypto.randomUUID();
@@ -335,10 +520,17 @@ export class SafeFamState {
         const user = Object.values(db.users).find(u => u.id === pairing.userId);
         if (!user) throw new HttpError(401, "Invalid pairing owner");
         if (pairing.demo && user.demoUsedAt) throw new HttpError(409, "Demo already used");
+        let license: LicenseRecord | undefined;
+        if (!pairing.demo && this.env.REQUIRE_LICENSE_FOR_PAIRING === "true") {
+          license = Object.values(db.licenses).find(item => item.redeemedByUserId === user.id && item.expiresAt > Date.now());
+          if (!license) throw new HttpError(402, "An active license is required before pairing a production device");
+          const occupied = Object.values(db.devices).filter(item => item.licenseId === license!.id && !item.revokedAt).length;
+          if (occupied >= license.seats) throw new HttpError(409, "All seats on this license are already occupied");
+        }
         delete db.pairCodes[key];
         if (pairing.demo) user.demoUsedAt = Date.now();
         const token = randomHex(32), id = crypto.randomUUID();
-        db.devices[id] = { id, userId: user.id, owner: user.username, name: b.name.trim(), model: b.model.trim(), androidVersion: b.androidVersion, tokenHash: await digest(token), demo: pairing.demo, consents: {}, records: [], seenIds: [], batches: [], syncLogs: [], lastSeenAt: Date.now() };
+        db.devices[id] = { id, userId: user.id, owner: user.username, name: b.name.trim(), model: b.model.trim(), androidVersion: b.androidVersion, tokenHash: await digest(token), demo: pairing.demo, ...(license ? { licenseId: license.id } : {}), consents: {}, records: [], seenIds: [], batches: [], syncLogs: [], lastSeenAt: Date.now() };
         await this.state.storage.put("state", db);
         return response({ deviceId: id, token, demo: pairing.demo, owner: user.username }, 201);
       }
@@ -387,6 +579,12 @@ export class SafeFamState {
           const decidedAt = Date.now();
           device.consents[String(b.feature)] = { granted: b.granted, decidedAt, noticeVersion: b.noticeVersion, source: "on_device" };
           if (!b.granted) {
+            if (b.feature === "location") {
+              device.emergencyMode = false;
+              delete device.emergencyCommandId;
+              delete device.emergencyRequestedAt;
+              delete device.emergencyAcknowledgedAt;
+            }
             device.records = device.records.filter(r => {
               if (r.feature !== b.feature) return true;
               const recorded = parseDate(r.recordedAt ?? r.occurredAt) ?? 0;
@@ -430,7 +628,10 @@ export class SafeFamState {
             if (!validUuid(id) || !timeAllowed || !uploadOpen || device.consents[feature]?.granted !== true) { rejected++; return; }
             if (device.seenIds.includes(id)) { duplicates++; return; }
             if (kind === "location") {
-              if (typeof row.latitude !== "number" || row.latitude < -90 || row.latitude > 90 || typeof row.longitude !== "number" || row.longitude < -180 || row.longitude > 180) { rejected++; return; }
+              if (device.emergencyMode !== true ||
+                  typeof row.latitude !== "number" || row.latitude < -90 || row.latitude > 90 ||
+                  typeof row.longitude !== "number" || row.longitude < -180 || row.longitude > 180 ||
+                  (row.accuracyM !== undefined && (typeof row.accuracyM !== "number" || !Number.isFinite(row.accuracyM) || row.accuracyM < 0 || row.accuracyM > 50000))) { rejected++; return; }
               device.records.push({ feature, type: kind, clientEventId: id, recordedAt: new Date(at).toISOString(), latitude: row.latitude, longitude: row.longitude, accuracyM: typeof row.accuracyM === "number" ? Math.max(0, Math.min(row.accuracyM, 100000)) : null });
             } else {
               if (row.type === "app_usage") {
