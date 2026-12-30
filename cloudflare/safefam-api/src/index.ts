@@ -244,6 +244,168 @@ export class SafeFamState {
         }));
         return response(devices);
       }
+      // User-facing commercial order and support APIs.
+      if (request.method === "POST" && path === "orders") {
+        const user = await this.sessionUser(request, db);
+        hit(db, "order:" + user.id, 10, 60 * 60 * 1000);
+        const b = await body(request);
+        const plans = ["starter", "professional", "complete"];
+        const terms = [30, 90, 180, 365];
+        if (!plans.includes(String(b.planId)) || !Number.isInteger(b.seats) || Number(b.seats) < 1 || Number(b.seats) > 50 ||
+            !terms.includes(Number(b.termDays)))
+          throw new HttpError(400, "Invalid plan, seat count, or term");
+        const id = crypto.randomUUID(), now = Date.now();
+        const order: Order = {
+          id, userId: user.id, username: user.username, planId: b.planId as Order["planId"],
+          seats: Number(b.seats), termDays: Number(b.termDays) as Order["termDays"],
+          status: "awaiting_quote", createdAt: now, updatedAt: now
+        };
+        db.orders[id] = order;
+        await this.state.storage.put("state", db);
+        return response({ order }, 201);
+      }
+      if (request.method === "GET" && path === "orders") {
+        const user = await this.sessionUser(request, db);
+        return response(Object.values(db.orders).filter(o => o.userId === user.id).sort((a, b) => b.createdAt - a.createdAt));
+      }
+      const paymentMatch = path.match(/^orders\/([^/]+)\/payment$/);
+      if (request.method === "POST" && paymentMatch) {
+        const user = await this.sessionUser(request, db);
+        const order = db.orders[paymentMatch[1]];
+        if (!order || order.userId !== user.id) throw new HttpError(404, "Order not found");
+        if (order.status !== "awaiting_payment") throw new HttpError(409, "Order is not awaiting payment");
+        const b = await body(request);
+        if (typeof b.reference !== "string" || b.reference.trim().length < 4 || b.reference.trim().length > 120)
+          throw new HttpError(400, "A valid bank transaction reference is required");
+        order.paymentReference = b.reference.trim();
+        order.status = "pending_review";
+        order.updatedAt = Date.now();
+        await this.state.storage.put("state", db);
+        const deliveries = await notifySupportChannels(this.env, `DeviceScope payment review: order ${order.id}; user ${order.username}; plan ${order.planId}; seats ${order.seats}; term ${order.termDays}d; reference ${order.paymentReference}`);
+        return response({ submitted: true, order, notifications: deliveries });
+      }
+      if (request.method === "GET" && path === "licenses") {
+        const user = await this.sessionUser(request, db);
+        const licenses = Object.values(db.licenses).filter(l => l.userId === user.id).map(l => ({
+          id: l.id, orderId: l.orderId, planId: l.planId, seats: l.seats,
+          issuedAt: new Date(l.issuedAt).toISOString(), expiresAt: new Date(l.expiresAt).toISOString(),
+          redeemed: !!l.redeemedAt, active: l.expiresAt > Date.now()
+        }));
+        return response(licenses);
+      }
+      if (request.method === "POST" && path === "licenses/redeem") {
+        const user = await this.sessionUser(request, db);
+        const b = await body(request);
+        if (typeof b.code !== "string" || !/^([0-9a-f-]{36})\.([0-9a-f]{64})$/i.test(b.code))
+          throw new HttpError(400, "Invalid license code");
+        const [id, signature] = b.code.split(".");
+        const license = db.licenses[id];
+        if (!license || !this.env.LICENSE_SIGNING_SECRET) throw new HttpError(401, "Invalid license code");
+        const expected = await signLicenseId(id, this.env.LICENSE_SIGNING_SECRET);
+        if (!constantEqual(encoder.encode(signature.toLowerCase()), encoder.encode(expected)) || license.expiresAt <= Date.now())
+          throw new HttpError(401, "Invalid or expired license code");
+        if (license.redeemedByUserId && license.redeemedByUserId !== user.id) throw new HttpError(409, "License is already bound to another account");
+        license.redeemedAt ??= Date.now();
+        license.redeemedByUserId = user.id;
+        await this.state.storage.put("state", db);
+        return response({ redeemed: true, licenseId: id, seats: license.seats, expiresAt: new Date(license.expiresAt).toISOString() });
+      }
+      if (request.method === "POST" && path === "support/tickets") {
+        const user = await this.sessionUser(request, db);
+        hit(db, "support:" + user.id, 10, 60 * 60 * 1000);
+        const b = await body(request);
+        if (typeof b.subject !== "string" || b.subject.trim().length < 4 || b.subject.trim().length > 120 ||
+            typeof b.message !== "string" || b.message.trim().length < 10 || b.message.trim().length > 4000)
+          throw new HttpError(400, "Subject and message are required");
+        const now = Date.now(), id = crypto.randomUUID();
+        const ticket: SupportTicket = {
+          id, userId: user.id, username: user.username, subject: b.subject.trim(),
+          message: b.message.trim(), status: "open", createdAt: now, updatedAt: now
+        };
+        db.supportTickets[id] = ticket;
+        await this.state.storage.put("state", db);
+        const notifications = await notifySupportChannels(this.env,
+          `DeviceScope support ticket ${id}\nUser: ${user.username}\nSubject: ${ticket.subject}\nMessage: ${ticket.message}`);
+        return response({ ticket, notifications }, 201);
+      }
+      if (request.method === "GET" && path === "support/tickets") {
+        const user = await this.sessionUser(request, db);
+        return response(Object.values(db.supportTickets).filter(t => t.userId === user.id).sort((a, b) => b.createdAt - a.createdAt));
+      }
+
+      // Secret-protected administrative operations. The admin token is never returned to the browser.
+      if (request.method === "GET" && path === "admin/orders") {
+        if (!adminAuthorized(request, this.env)) throw new HttpError(401, "Admin authentication required");
+        return response(Object.values(db.orders).sort((a, b) => b.createdAt - a.createdAt));
+      }
+      const quoteMatch = path.match(/^admin\/orders\/([^/]+)\/quote$/);
+      if (request.method === "POST" && quoteMatch) {
+        if (!adminAuthorized(request, this.env)) throw new HttpError(401, "Admin authentication required");
+        const order = db.orders[quoteMatch[1]];
+        if (!order) throw new HttpError(404, "Order not found");
+        if (order.status !== "awaiting_quote") throw new HttpError(409, "Order is not awaiting a quote");
+        const b = await body(request);
+        if (!Number.isSafeInteger(b.amountMinor) || Number(b.amountMinor) < 1 || Number(b.amountMinor) > 100000000000 ||
+            typeof b.currency !== "string" || !/^[A-Z]{3}$/.test(b.currency))
+          throw new HttpError(400, "Invalid quote amount or currency");
+        order.amountMinor = Number(b.amountMinor);
+        order.currency = b.currency;
+        order.status = "awaiting_payment";
+        order.updatedAt = Date.now();
+        await this.state.storage.put("state", db);
+        return response({ order });
+      }
+      const approveMatch = path.match(/^admin\/orders\/([^/]+)\/approve$/);
+      if (request.method === "POST" && approveMatch) {
+        if (!adminAuthorized(request, this.env)) throw new HttpError(401, "Admin authentication required");
+        if (!this.env.LICENSE_SIGNING_SECRET || this.env.LICENSE_SIGNING_SECRET.length < 32)
+          throw new HttpError(503, "License signing secret is not configured");
+        const order = db.orders[approveMatch[1]];
+        if (!order) throw new HttpError(404, "Order not found");
+        if (order.status === "approved" && order.licenseId) {
+          const existingCode = order.licenseId + "." + await signLicenseId(order.licenseId, this.env.LICENSE_SIGNING_SECRET);
+          return response({ approved: true, replayed: true, licenseCode: existingCode });
+        }
+        if (order.status !== "pending_review") throw new HttpError(409, "Order payment is not awaiting review");
+        const id = crypto.randomUUID(), now = Date.now();
+        db.licenses[id] = {
+          id, orderId: order.id, userId: order.userId, planId: order.planId,
+          seats: order.seats, termDays: order.termDays, issuedAt: now,
+          expiresAt: now + order.termDays * 24 * 60 * 60 * 1000
+        };
+        order.licenseId = id;
+        order.status = "approved";
+        order.updatedAt = now;
+        await this.state.storage.put("state", db);
+        return response({ approved: true, licenseCode: id + "." + await signLicenseId(id, this.env.LICENSE_SIGNING_SECRET) });
+      }
+      const rejectMatch = path.match(/^admin\/orders\/([^/]+)\/reject$/);
+      if (request.method === "POST" && rejectMatch) {
+        if (!adminAuthorized(request, this.env)) throw new HttpError(401, "Admin authentication required");
+        const order = db.orders[rejectMatch[1]];
+        if (!order) throw new HttpError(404, "Order not found");
+        if (order.status !== "pending_review") throw new HttpError(409, "Order is not awaiting review");
+        order.status = "rejected"; order.updatedAt = Date.now();
+        await this.state.storage.put("state", db);
+        return response({ rejected: true, order });
+      }
+      if (request.method === "GET" && path === "admin/support/tickets") {
+        if (!adminAuthorized(request, this.env)) throw new HttpError(401, "Admin authentication required");
+        return response(Object.values(db.supportTickets).sort((a, b) => b.createdAt - a.createdAt));
+      }
+      const replyMatch = path.match(/^admin\/support\/tickets\/([^/]+)\/reply$/);
+      if (request.method === "POST" && replyMatch) {
+        if (!adminAuthorized(request, this.env)) throw new HttpError(401, "Admin authentication required");
+        const ticket = db.supportTickets[replyMatch[1]];
+        if (!ticket) throw new HttpError(404, "Ticket not found");
+        const b = await body(request);
+        if (typeof b.reply !== "string" || b.reply.trim().length < 2 || b.reply.trim().length > 4000)
+          throw new HttpError(400, "Reply is required");
+        ticket.reply = b.reply.trim(); ticket.status = "answered"; ticket.updatedAt = Date.now();
+        await this.state.storage.put("state", db);
+        return response({ ticket });
+      }
+
       const usageReportMatch = path.match(/^devices\/([^/]+)\/usage-report$/);
       if (request.method === "GET" && usageReportMatch) {
         const user = await this.sessionUser(request, db);
