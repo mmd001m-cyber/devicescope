@@ -121,7 +121,7 @@ function installCommerceUi() {
     const subject=commerceField("موضوع","text","موضوع درخواست");
     const message=commerceField("پیام","textarea","شرح درخواست (حداقل ۱۰ نویسه)");
     const send=commerceNode("button","ارسال درخواست پشتیبانی");
-    send.addEventListener("click",async()=>{try{await apiRequest("/support/tickets",{method:"POST",body:JSON.stringify({subject:subject.input.value,message:message.input.value})});subject.input.value="";message.input.value="";loadSupportTickets();alert("درخواست پشتیبانی ثبت شد.")}catch(e){alert("ارسال ناموفق: "+e.message)}});
+    send.addEventListener("click",async()=>{try{const d=await apiRequest("/support/tickets",{method:"POST",body:JSON.stringify({subject:subject.input.value,message:message.input.value})});subject.input.value="";message.input.value="";loadSupportTickets();const states=Object.entries(d.notifications||{}).map(([k,v])=>k+": "+v).join("، ");alert("درخواست پشتیبانی ثبت شد. وضعیت اعلان‌ها: "+(states||"هیچ کانالی پیکربندی نشده است."))}catch(e){alert("ارسال ناموفق: "+e.message)}});
     const list=commerceNode("div");list.id="liveSupportTickets";
     support.append(subject.wrap,message.wrap,send,commerceNode("h3","درخواست‌های من"),list);
   }
