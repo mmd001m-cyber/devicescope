@@ -16,6 +16,7 @@ function harness(options: { malformedIssue?: boolean; failFinalizeOnce?: boolean
   const env = { USER_MANAGER: { fetch: async (req: Request) => {
     const path = new URL(req.url).pathname.replace(/^\/+/, "");
     const payload = await req.json() as any;
+    if (path === "health") return new Response(JSON.stringify({ data: { ok: true } }));
     if (path === "issue") {
       const codes = options.malformedIssue ? ["bad"] : ["a".repeat(64), "b".repeat(64)];
       accounts.set(payload.accountId, { username: payload.username, codes });
@@ -58,7 +59,7 @@ function harness(options: { malformedIssue?: boolean; failFinalizeOnce?: boolean
   } } };
   const worker = new SafeFamState(state as any, env as any);
   const call = (path: string, body?: unknown, cookie?: string) => worker.fetch(new Request("https://unit.test/api/v1/" + path, {
-    method: path === "auth/me" ? "GET" : "POST",
+    method: path === "auth/me" || path === "health" ? "GET" : "POST",
     headers: { "x-requested-with": "devicescope", ...(body === undefined ? {} : { "content-type": "application/json" }), ...(cookie ? { cookie } : {}) },
     ...(body === undefined ? {} : { body: JSON.stringify(body) })
   }));
@@ -124,4 +125,11 @@ test("logout-all revokes every session for the authenticated account", async () 
 test("logout-all requires a valid session", async () => {
   const h = harness();
   assert.equal((await h.call("auth/logout-all", {})).status, 401);
+});
+
+test("health probe verifies the User Manager service binding", async () => {
+  const h = harness();
+  const r = await h.call("health");
+  assert.equal(r.status, 200);
+  assert.equal((await r.json() as any).data.userManager, true);
 });
