@@ -12,6 +12,12 @@ class AgentWorker(context: Context, params: WorkerParameters) : CoroutineWorker(
         val token = SecureStore.read(applicationContext) ?: return Result.failure()
         val prefs = applicationContext.getSharedPreferences("agent", Context.MODE_PRIVATE)
         return try {
+            if (prefs.getBoolean("location_revoke_pending", false)) {
+                Api.request("agent/consent", "POST", token, JSONObject()
+                    .put("feature", "location").put("granted", false)
+                    .put("noticeVersion", "2026-12-30").put("source", "on_device"))
+                prefs.edit().putBoolean("location_revoke_pending", false).apply()
+            }
             if (prefs.getBoolean("revoke_pending", false)) {
                 Api.request("agent/consent", "POST", token, JSONObject()
                     .put("feature", "activity").put("granted", false)
@@ -22,11 +28,16 @@ class AgentWorker(context: Context, params: WorkerParameters) : CoroutineWorker(
                 Api.request("agent/unpair", "POST", token, JSONObject())
                 SecureStore.clear(applicationContext)
                 prefs.edit().clear().apply()
+                applicationContext.stopService(android.content.Intent(applicationContext, EmergencyLocationService::class.java))
                 androidx.work.WorkManager.getInstance(applicationContext).cancelUniqueWork("devicescope-agent")
                 return Result.success()
             }
             val settings = Api.request("agent/settings", token = token)
             if (!settings.optBoolean("activityEnabled", false)) prefs.edit().putBoolean("activity_consent", false).apply()
+            if (!settings.optBoolean("locationEnabled", false)) {
+                prefs.edit().putBoolean("location_consent", false).remove("pending_location_batch").apply()
+                applicationContext.stopService(android.content.Intent(applicationContext, EmergencyLocationService::class.java))
+            }
             if (!settings.optBoolean("emergencyMode", false)) {
                 prefs.edit().putBoolean("emergency_received", false).remove("emergency_received_at").apply()
             }
