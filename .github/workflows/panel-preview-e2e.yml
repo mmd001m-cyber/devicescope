@@ -86,6 +86,17 @@ jobs:
           const browser = await chromium.launch({ headless: true });
           const page = await browser.newPage();
           page.setDefaultTimeout(30000);
+          let registrationError = '';
+          page.on('dialog', async dialog => {
+            registrationError = dialog.message();
+            console.log('BROWSER_DIALOG: ' + registrationError);
+            await dialog.dismiss();
+          });
+          page.on('response', async response => {
+            if (response.url().includes('/api/v1/auth/register')) {
+              console.log('REGISTER_HTTP: ' + response.status() + ' ' + (await response.text()).slice(0, 1000));
+            }
+          });
           const username = 'e2e_' + Date.now().toString(36);
           const password = 'DeviceScope-Preview-' + Date.now() + '!';
           let recoveryCode = '';
@@ -102,7 +113,8 @@ jobs:
             await page.locator('#pass1').fill(password);
             await page.locator('#pass2').fill(password);
             await page.getByRole('button', { name: 'دریافت کد بازیابی اکانت' }).click();
-            await page.waitForFunction(() => !document.querySelector('#recovery')?.classList.contains('hide'));
+            await page.waitForFunction(() => !document.querySelector('#recovery')?.classList.contains('hide') || document.querySelector('#regname')?.disabled, { timeout: 30000 }).catch(() => {});
+            if (registrationError) throw new Error('Registration failed: ' + registrationError);
             recoveryCode = await page.locator('#codeA').inputValue();
             assert.match(recoveryCode, /^[a-f0-9]{64}$/i, 'Registration must return a 64-character recovery code');
             assert.equal(await page.locator('#codeB').count(), 0, 'Registration must show exactly one recovery code');
