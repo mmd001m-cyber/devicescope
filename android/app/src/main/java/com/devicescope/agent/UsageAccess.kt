@@ -14,7 +14,7 @@ object UsageAccess {
 
     fun collectHourly(context: Context, start: Long, end: Long): List<UsageRow> {
         val manager = context.getSystemService(Context.USAGE_STATS_SERVICE) as UsageStatsManager
-        val stream = manager.queryEvents(start, end)
+        val stream = manager.queryEvents((start - 24 * 60 * 60 * 1000L).coerceAtLeast(0L), end)
         val event = UsageEvents.Event()
         val totals = linkedMapOf<String, Long>()
         var activePackage: String? = null
