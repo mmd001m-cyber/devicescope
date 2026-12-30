@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { UserManagerState } from "../src/index.ts";
+import userManagerWorker, { UserManagerState } from "../src/index.ts";
 
 class MemoryStorage {
   value: any;
@@ -15,7 +15,7 @@ function harness(initial?: any) {
     method: "POST", headers: { "x-user-manager-call": "safefam-internal-v1", "content-type": "application/json" },
     body: JSON.stringify(payload)
   }));
-  return { call, storage };
+  return { call, storage, worker };
 }
 const accountId = "123e4567-e89b-42d3-a456-426614174000";
 const account = { accountId, username: "tester_1" };
@@ -107,4 +107,22 @@ test("uncommitted reservation expires and allows a fresh retry", async () => {
   } finally {
     Date.now = originalNow;
   }
+});
+
+test("service binding entrypoint routes internal requests to the Durable Object", async () => {
+  const h = harness();
+  const env = {
+    USERS: {
+      idFromName(name: string) { assert.equal(name, "safefam-user-manager-global-v1"); return "singleton"; },
+      get(id: unknown) { assert.equal(id, "singleton"); return { fetch: (request: Request) => h.worker.fetch(request) }; }
+    }
+  };
+  const request = new Request("https://unit.test/issue", {
+    method: "POST",
+    headers: { "x-user-manager-call": "safefam-internal-v1", "content-type": "application/json" },
+    body: JSON.stringify(account)
+  });
+  const response = await userManagerWorker.fetch(request, env as any);
+  assert.equal(response.status, 201);
+  assert.equal((await response.json() as any).data.recoveryCodes.length, 2);
 });
