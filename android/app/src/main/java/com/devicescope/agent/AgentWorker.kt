@@ -44,6 +44,10 @@ class AgentWorker(context: Context, params: WorkerParameters) : CoroutineWorker(
             if (prefs.getBoolean("location_consent", false) && (!fineLocation && !coarseLocation || !notificationsAllowed)) {
                 prefs.edit().putBoolean("location_consent", false).putBoolean("location_revoke_pending", true).apply()
                 applicationContext.stopService(android.content.Intent(applicationContext, EmergencyLocationService::class.java))
+                Api.request("agent/consent", "POST", token, JSONObject()
+                    .put("feature", "location").put("granted", false)
+                    .put("noticeVersion", "2026-12-30").put("source", "on_device"))
+                prefs.edit().putBoolean("location_revoke_pending", false).apply()
             }
             if (!settings.optBoolean("locationEnabled", false)) {
                 prefs.edit().putBoolean("location_consent", false).remove("pending_location_batch").apply()
