@@ -76,6 +76,7 @@ model Device {
   records                  Json             @default("[]")
   seenIds                  Json             @default("[]") @map("seen_ids")
   batches                  Json             @default("[]")
+  syncHistory              Json             @default("[]") @map("sync_history")
   user                     User             @relation(fields: [userId], references: [id], onDelete: Cascade)
   license                  LicenseRecord?   @relation(fields: [licenseId], references: [id], onDelete: SetNull)
   apps                     App[]
