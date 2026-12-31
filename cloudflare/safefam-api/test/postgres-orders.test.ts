@@ -198,3 +198,30 @@ test("license redemption is owner-scoped and cannot bind an expired or foreign l
   assert.equal(result.redeemed, true);
   assert.equal(result.seats, 2);
 });
+
+test("admin order listing reads normalized rows with license ids", async () => {
+  let sql = "";
+  const repo = new PostgresOrderRepository("postgres://test", () => ({
+    connect: async () => {},
+    query: async (query) => { sql = query; return { rows: [{ ...orderRow, license_id: "33333333-3333-4333-8333-333333333333" }] }; },
+    end: async () => {},
+  }));
+  const rows = await repo.listAllOrders();
+  assert.match(sql, /LEFT JOIN "licenses"/);
+  assert.equal(rows[0].licenseId, "33333333-3333-4333-8333-333333333333");
+});
+
+test("pairing license lookup requires owner, redemption and unexpired status", async () => {
+  let sql = "";
+  let values: unknown[] | undefined;
+  const repo = new PostgresOrderRepository("postgres://test", () => ({
+    connect: async () => {},
+    query: async (query, params) => { sql = query; values = params; return { rows: [{ id: "33333333-3333-4333-8333-333333333333", seats: 3 }] }; },
+    end: async () => {},
+  }));
+  const now = new Date("2026-12-31T00:00:00.000Z");
+  const license = await repo.findActiveRedeemedLicense(ownerId, now);
+  assert.match(sql, /"user_id"=\$1 AND "redeemed_by_user_id"=\$1 AND "expires_at">\$2/);
+  assert.deepEqual(values, [ownerId, now]);
+  assert.deepEqual(license, { id: "33333333-3333-4333-8333-333333333333", seats: 3 });
+});
