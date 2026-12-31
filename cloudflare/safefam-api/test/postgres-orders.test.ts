@@ -22,7 +22,7 @@ test("order query is owner-scoped and preserves API order fields", async () => {
   };
   const result = await new PostgresOrderRepository("postgres://test", () => client).listOwnedOrders(ownerId);
   assert.equal(capture.values?.[0], ownerId);
-  assert.match(capture.sql ?? "", /WHERE "user_id" = \\$1/);
+  assert.match(capture.sql ?? "", /WHERE "orders"."user_id" = \\$1/);
   assert.equal(capture.sql?.includes("SELECT *"), false);
   assert.equal(result[0].planId, "professional");
   assert.equal(result[0].amountMinor, 129900);
