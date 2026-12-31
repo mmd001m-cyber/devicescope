@@ -41,7 +41,8 @@ test("authenticated license list uses normalized PostgreSQL repository", async (
   }));
   assert.equal(response.status, 200);
   assert.equal(queriedOwner, ownerId);
-  const licenses = await response.json() as Array<{ planId: string }>;
+  const payload = await response.json() as { data: Array<{ planId: string }> };
+  const licenses = payload.data;
   assert.equal(licenses.length, 1);
   assert.equal(licenses[0].planId, "professional");
 });
