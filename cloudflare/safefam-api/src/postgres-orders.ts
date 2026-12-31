@@ -193,4 +193,21 @@ export class PostgresOrderRepository {
     } finally { if (connected) await client.end(); }
   }
 
+  async redeemLicense(ownerUserId: string, licenseId: string, redeemedAt: Date): Promise<{ redeemed: boolean; seats?: number; expiresAt?: string }> {
+    if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(ownerUserId)) {
+      throw new Error("Invalid owner id");
+    }
+    const client = this.createClient(this.connectionString);
+    let connected = false;
+    try {
+      await client.connect(); connected = true;
+      const result = await client.query(
+        'UPDATE "licenses" SET "redeemed_at"=COALESCE("redeemed_at",$3),"redeemed_by_user_id"=$2 WHERE "id"=$1 AND "user_id"=$2 AND "expires_at">$3 AND ("redeemed_by_user_id" IS NULL OR "redeemed_by_user_id"=$2) RETURNING "seats","expires_at"',
+        [licenseId, ownerUserId, redeemedAt],
+      );
+      if (!result.rows[0]) return { redeemed: false };
+      return { redeemed: true, seats: Number(result.rows[0].seats), expiresAt: iso(result.rows[0].expires_at) };
+    } finally { if (connected) await client.end(); }
+  }
+
 }
