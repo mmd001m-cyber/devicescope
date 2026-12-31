@@ -29,6 +29,8 @@ interface OrderRepository {
   approveOrder(input: { orderId: string; licenseId: string; issuedAt: Date }): Promise<{ kind: "approved" | "replayed" | "not_found" | "conflict"; licenseId?: string }>;
   rejectOrder(orderId: string): Promise<{ kind: "rejected" | "not_found" | "conflict" }>;
   redeemLicense(ownerUserId: string, licenseId: string, redeemedAt: Date): Promise<{ redeemed: boolean; seats?: number; expiresAt?: string }>;
+  listAllOrders(): Promise<Record<string, unknown>[]>;
+  findActiveRedeemedLicense(ownerUserId: string, now: Date): Promise<{ id: string; seats: number } | undefined>;
 }
 type OrderRepositoryFactory = (connectionString: string) => OrderRepository;
 
@@ -518,6 +520,14 @@ export class SafeFamState {
       // Secret-protected administrative operations. The admin token is never returned to the browser.
       if (request.method === "GET" && path === "admin/orders") {
         if (!adminAuthorized(request, this.env)) throw new HttpError(401, "Admin authentication required");
+        if (this.env.HYPERDRIVE) {
+          try {
+            return response(await this.createOrderRepository(this.env.HYPERDRIVE.connectionString).listAllOrders());
+          } catch (error) {
+            console.error("Normalized PostgreSQL admin order query failed", error instanceof Error ? error.message : String(error));
+            throw new PersistenceError();
+          }
+        }
         return response(Object.values(db.orders).sort((a, b) => b.createdAt - a.createdAt));
       }
       const quoteMatch = path.match(/^admin\/orders\/([^/]+)\/quote$/);
@@ -740,9 +750,20 @@ export class SafeFamState {
         const user = Object.values(db.users).find(u => u.id === pairing.userId);
         if (!user) throw new HttpError(401, "Invalid pairing owner");
         if (pairing.demo && user.demoUsedAt) throw new HttpError(409, "Demo already used");
-        let license: LicenseRecord | undefined;
+        let license: { id: string; seats: number } | undefined;
         if (!pairing.demo && this.env.REQUIRE_LICENSE_FOR_PAIRING === "true") {
-          license = Object.values(db.licenses).find(item => item.redeemedByUserId === user.id && item.expiresAt > Date.now());
+          if (this.env.HYPERDRIVE) {
+            try {
+              license = await this.createOrderRepository(this.env.HYPERDRIVE.connectionString)
+                .findActiveRedeemedLicense(user.id, new Date());
+            } catch (error) {
+              console.error("Normalized PostgreSQL pairing license lookup failed", error instanceof Error ? error.message : String(error));
+              throw new PersistenceError();
+            }
+          } else {
+            const legacyLicense = Object.values(db.licenses).find(item => item.redeemedByUserId === user.id && item.expiresAt > Date.now());
+            if (legacyLicense) license = { id: legacyLicense.id, seats: legacyLicense.seats };
+          }
           if (!license) throw new HttpError(402, "An active license is required before pairing a production device");
           const occupied = Object.values(db.devices).filter(item => item.licenseId === license!.id && !item.revokedAt).length;
           if (occupied >= license.seats) throw new HttpError(409, "All seats on this license are already occupied");
