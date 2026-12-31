@@ -33,7 +33,7 @@ const ensureRefs = (snapshot: Snapshot) => {
   const users = new Set(userRows.map(([, u]) => u.id));
   if (users.size !== userRows.length) throw new Error('Snapshot contains duplicate account ids');
   for (const [key, user] of userRows) {
-    if (!uuid(user.id) || user.username !== key || typeof user.salt !== 'string' || typeof user.passwordHash !== 'string')
+    if (!uuid(user.id) || user.username !== key || !/^[a-z][a-z0-9_.]{3,29}$/.test(key) || typeof user.salt !== 'string' || typeof user.passwordHash !== 'string')
       throw new Error(`Account ${key} has an invalid identity or password record`);
   }
   const orders = new Set(Object.values(snapshot.orders ?? {}).map((o) => o.id));
@@ -45,7 +45,7 @@ const ensureRefs = (snapshot: Snapshot) => {
     if (!/^[a-f0-9]{64}$/i.test(key) || !users.has(pairing.userId)) throw new Error(`Pairing code ${key} has an invalid hash or references a missing account`);
   }
   for (const [key, device] of entries(snapshot.devices)) {
-    if (!uuid(device.id) || !users.has(device.userId)) throw new Error(`Device ${key} has an invalid id or owner`);
+    if (!uuid(device.id) || device.id !== key || !/^[a-f0-9]{64}$/i.test(device.tokenHash) || !users.has(device.userId)) throw new Error(`Device ${key} has an invalid id, token hash or owner`);
     if (device.licenseId && !licenses.has(device.licenseId)) throw new Error(`Device ${key} references a missing license`);
   }
   for (const [key, order] of entries(snapshot.orders)) {
@@ -57,7 +57,7 @@ const ensureRefs = (snapshot: Snapshot) => {
     if (license.redeemedByUserId && !users.has(license.redeemedByUserId)) throw new Error(`License ${key} references a missing redeemer`);
   }
   for (const [key, ticket] of entries(snapshot.supportTickets)) {
-    if (!users.has(ticket.userId)) throw new Error(`Support ticket ${key} references a missing account`);
+    if (!uuid(ticket.id) || ticket.id !== key || !users.has(ticket.userId)) throw new Error(`Support ticket ${key} has an invalid id or references a missing account`);
   }
 };
 
