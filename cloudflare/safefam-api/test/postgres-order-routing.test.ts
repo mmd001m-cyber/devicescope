@@ -78,6 +78,9 @@ test("normalized order list fails closed when PostgreSQL is unavailable", async 
       listOwnedOrders: async () => { throw new Error("database unavailable"); },
       createOrder: async () => ({}), setQuote: async () => ({ kind: "not_found" as const }),
       submitPaymentReference: async () => ({ kind: "not_found" as const }),
+      approveOrder: async () => ({ kind: "not_found" as const }),
+      rejectOrder: async () => ({ kind: "not_found" as const }),
+      redeemLicense: async () => ({ redeemed: false }),
     }),
   );
   const response = await api.fetch(new Request("https://devicescope.test/api/v1/orders", {
@@ -115,6 +118,7 @@ test("payment reference route uses owner-scoped PostgreSQL write and reports ide
       setQuote: async () => ({ kind: "not_found" as const }),
       approveOrder: async () => ({ kind: "not_found" as const }),
       rejectOrder: async () => ({ kind: "not_found" as const }),
+      redeemLicense: async () => ({ redeemed: false }),
       submitPaymentReference: async (owner: string, order: string, reference: string) => {
         submitted = { owner, order, reference };
         return { kind: "replayed" as const, order: {
