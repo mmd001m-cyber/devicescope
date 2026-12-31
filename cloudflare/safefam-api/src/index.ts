@@ -26,7 +26,7 @@ interface OrderRepository {
   createOrder(input: { id: string; userId: string; username: string; planId: string; seats: number; termDays: number; createdAt: Date }): Promise<Record<string, unknown>>;
   setQuote(orderId: string, amountMinor: number, currency: string): Promise<{ kind: "updated" | "not_found" | "conflict"; order?: Record<string, unknown> }>;
   submitPaymentReference(ownerUserId: string, orderId: string, reference: string): Promise<{ kind: "submitted" | "replayed" | "not_found" | "conflict"; order?: Record<string, unknown> }>;
-  approveOrder(input: { orderId: string; licenseId: string; issuedAt: Date; expiresAt: Date }): Promise<{ kind: "approved" | "replayed" | "not_found" | "conflict"; licenseId?: string }>;
+  approveOrder(input: { orderId: string; licenseId: string; issuedAt: Date }): Promise<{ kind: "approved" | "replayed" | "not_found" | "conflict"; licenseId?: string }>;
   rejectOrder(orderId: string): Promise<{ kind: "rejected" | "not_found" | "conflict" }>;
 }
 type OrderRepositoryFactory = (connectionString: string) => OrderRepository;
@@ -544,7 +544,6 @@ export class SafeFamState {
             const id = crypto.randomUUID(), now = Date.now();
             const result = await this.createOrderRepository(this.env.HYPERDRIVE.connectionString).approveOrder({
               orderId: approveMatch[1], licenseId: id, issuedAt: new Date(now),
-              expiresAt: new Date(now + 365 * 24 * 60 * 60 * 1000),
             });
             if (result.kind === "not_found") throw new HttpError(404, "Order not found");
             if ((result.kind !== "approved" && result.kind !== "replayed") || !result.licenseId)
