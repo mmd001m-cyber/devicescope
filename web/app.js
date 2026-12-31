@@ -69,6 +69,23 @@ async function loadDashboardSummary(){
     const seats=active.reduce((sum,x)=>sum+(Number(x.seats)||0),0);
     const pending=orders.filter(x=>["awaiting_quote","awaiting_payment","pending_review"].includes(x.status)).length;
     [active.length,seats,pending].forEach((value,i)=>{stats[i].textContent=String(value);});
+    const featureCard=document.querySelector("#dashboard > .card");
+    if(featureCard){
+      const heading=document.createElement("h3");heading.textContent="وضعیت واقعی دستگاه‌ها و مجوزها";
+      featureCard.replaceChildren(heading);
+      const deviceLine=document.createElement("p");
+      deviceLine.textContent="دستگاه‌های متصل: "+devices.length+" · آنلاین: "+devices.filter(x=>x.connectionStatus==="online").length;
+      featureCard.append(deviceLine);
+      if(!active.length){
+        const empty=document.createElement("p");empty.className="muted";empty.textContent="مجوز فعالی برای این حساب ثبت نشده است.";featureCard.append(empty);
+      }else{
+        active.forEach(license=>{
+          const line=document.createElement("p");line.className="feature";
+          line.textContent="پکیج "+license.planId+" · "+license.seats+" دستگاه · پایان اعتبار: "+faDate(license.expiresAt);
+          featureCard.append(line);
+        });
+      }
+    }
   }catch(e){
     stats.forEach(x=>{x.textContent="—";});
     const note=document.querySelector("#dashboard .hero p");
