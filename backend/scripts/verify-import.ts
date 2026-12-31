@@ -28,7 +28,7 @@ async function main() {
   assert.equal(device.locations.length, 1);
   assert.equal(device.events.length, 1);
   assert.equal(device.consents.length, 2);
-  assert.equal(device.syncLogs.length, 1);
+  assert.equal((device.syncHistory as unknown[]).length, 1);
   assert.ok(device.settings);
   // OS runtime permissions are not present in the Worker snapshot; never enable capture on import.
   assert.equal(device.settings.locationEnabled, false);
