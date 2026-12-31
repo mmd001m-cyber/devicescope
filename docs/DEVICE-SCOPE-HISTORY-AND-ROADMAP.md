@@ -1221,7 +1221,7 @@ harden authentication and add consent-gated android device agent`: 1
 
 **نکات پیگیری:** ENVIRONMENT در wrangler vars به‌عنوان staging پیش‌فرض تعریف شده است؛ این تنظیم به‌تنهایی تضمین نمی‌کند محیط production هرگز staging تلقی نشود، بنابراین deployment configuration و overrideهای محیطی باید مستقل بررسی شوند. import اکنون خالی بودن جداول بیشتری را بررسی می‌کند، اما صحت کامل جدول‌های شمارش‌شده باید با schema و هر جدول جدید در آینده همگام بماند. fixture حفظ passwordResetRequired را نشان می‌دهد، ولی اجرای موفق import/verify در CI جداگانه لازم است.
 
-**پوشش به‌روز:** ۵۵ commit یکتا از تاریخچه فعلی ۳۴۶ commitی دارای بررسی مستقیم فایل/patch هستند؛ ۲۹۱ commit دیگر باقی مانده‌اند. شاخه هدف همچنان `work/devicescope-unified-backend-redesign` است.
+**پوشش به‌روز:** ۵۵ commit یکتا از تاریخچه فعلی ۳۴۹ commitی دارای بررسی مستقیم فایل/patch هستند؛ ۲۹۱ commit دیگر باقی مانده‌اند. شاخه هدف همچنان `work/devicescope-unified-backend-redesign` است.
 
 
 ## 22. ممیزی مستقیم فایل‌ها و patch — batch دهم
@@ -1239,7 +1239,7 @@ harden authentication and add consent-gated android device agent`: 1
 
 **نکات پیگیری:** افزودن typecheck به workflow کیفیت gate را بهتر می‌کند، اما بدون runner تخصیص‌یافته هیچ نتیجه‌ای برای آن وجود ندارد. همچنین در این مقطع npm install به‌جای npm ci در workflow استفاده می‌شود؛ برای buildهای تکرارپذیر باید وجود و نگهداری lockfile و استفاده از نصب مبتنی بر lockfile بررسی شود. runbook صریحاً از فعال‌سازی production یا cutover بدون staging واقعی منع می‌کند.
 
-**پوشش به‌روز:** ۵۵ commit یکتا از تاریخچه ۳۴۶ commitی فعلی دارای بررسی مستقیم فایل/patch هستند؛ ۲۹۱ commit دیگر باقی مانده‌اند.
+**پوشش به‌روز:** ۵۵ commit یکتا از تاریخچه ۳۴۹ commitی فعلی دارای بررسی مستقیم فایل/patch هستند؛ ۲۹۱ commit دیگر باقی مانده‌اند.
 
 
 ## 23. ممیزی مستقیم فایل‌ها و patch — batch یازدهم
@@ -1257,4 +1257,4 @@ harden authentication and add consent-gated android device agent`: 1
 
 **نکات پیگیری:** این مجموعه تست‌ها fail-closed و عدم استفاده از DO در حالت Hyperdrive را هدف می‌گیرند؛ اما factoryهای mock و تست‌های واحد جای اتصال واقعی Hyperdrive، آزمون transaction با PostgreSQL واقعی، بازیابی backup و آزمون cutover را نمی‌گیرند. در نسخه‌ای از معماری که در این commitها مستند شده، منبع state همچنان یک JSON snapshot است و نباید با مهاجرت کامل CRUD به جداول normalized اشتباه شود.
 
-**پوشش به‌روز:** ۶۱ commit یکتا از تاریخچه ۳۴۶ commitی فعلی دارای بررسی مستقیم فایل/patch هستند؛ ۲۸۵ commit دیگر باقی مانده‌اند.
+**پوشش به‌روز:** ۶۱ commit یکتا از تاریخچه ۳۴۶ commitی فعلی دارای بررسی مستقیم فایل/patch هستند؛ ۲۸۸ commit دیگر باقی مانده‌اند.
