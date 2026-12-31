@@ -1,5 +1,6 @@
 import { notifySupportChannels, type MessagingEnv } from "./integrations";
 import { PostgresStateStore } from "./postgres-state";
+import { PostgresDeviceRepository } from "./postgres-devices";
 
 interface DurableStorage {
   get<T>(key: string): Promise<T | undefined>;
@@ -281,6 +282,16 @@ export class SafeFamState {
       }
       if (request.method === "GET" && path === "devices") {
         const user = await this.sessionUser(request, db);
+        if (this.env.HYPERDRIVE) {
+          try {
+            const devices = await new PostgresDeviceRepository(this.env.HYPERDRIVE.connectionString)
+              .listOwnedDevices(user.id);
+            return response(devices);
+          } catch (error) {
+            console.error("Normalized PostgreSQL device query failed", error instanceof Error ? error.message : String(error));
+            throw new PersistenceError();
+          }
+        }
         const devices = Object.values(db.devices).filter(d => d.userId === user.id).map(d => ({
           id: d.id, name: d.name, model: d.model, androidVersion: d.androidVersion,
           connectionStatus: d.revokedAt ? "revoked" : Date.now() - d.lastSeenAt <= 5 * 60 * 1000 ? "online" : "offline",
