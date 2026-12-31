@@ -57,8 +57,8 @@
 این موارد نباید به‌عنوان قابلیت تحویل‌شده یا آماده تولید معرفی شوند:
 
 1. **اتصال Worker به PostgreSQL عملیاتی:** API فعال هنوز از Durable Object مرکزی و state JSON استفاده می‌کند. مدل Prisma اکنون با حساب username/salt، نشست‌ها، جفت‌سازی، دستگاه، سفارش، لایسنس و پشتیبانی هم‌تراز شده و migration نسخه‌دار دارد؛ Worker هنوز به Hyperdrive/اتصال PostgreSQL واقعی متصل نشده است.
-2. **مهاجرت داده:** ابزار import از snapshot با dry-run، checksum، بررسی ارجاعات و تراکنش اتمیک اضافه شده است. export کنترل‌شده از Durable Object، اجرای واقعی staging، تطبیق checksum پس از import، backup/restore و rollback هنوز باقی مانده‌اند.
-3. **تنظیمات Cloudflare:** شناسه Hyperdrive، آدرس دیتابیس، bindingها و Secrets باید از حساب مالک دریافت و در محیط staging تنظیم شوند. هیچ شناسه یا secret نباید حدس زده شود.
+2. **مهاجرت داده:** ابزار import از snapshot با dry-run، checksum، بررسی ارجاعات و تراکنش اتمیک اضافه شده است. هنگام import، permissionهای Android ناشناخته عمداً false در نظر گرفته می‌شوند تا قابلیت جمع‌آوری بدون بررسی مجدد مجوزها فعال نشود. endpoint خروجی staging اکنون فقط با `ENABLE_STATE_EXPORT=true` و `ADMIN_API_TOKEN` فعال می‌شود؛ export در صورت وجود عملیات بازیابی حساب متوقف می‌شود و سقف snapshot پنج MiB است. اجرای واقعی staging، تطبیق checksum پس از import، backup/restore و rollback هنوز باقی مانده‌اند.
+3. **تنظیمات Cloudflare:** شناسه Hyperdrive، آدرس دیتابیس، bindingها و Secrets باید از حساب مالک دریافت و در محیط staging تنظیم شوند. هیچ export یا import واقعی اجرا نشده است. هیچ شناسه یا secret نباید حدس زده شود.
 4. **مدیریت مدیران:** API مدیریتی وجود دارد، اما پنل امن مدیر با نقش‌ها، MFA و audit کامل هنوز ساخته نشده است.
 5. **Passkey/WebAuthn:** پیاده‌سازی ثبت challenge، اعتبارسنجی attestation/assertion، ذخیره credential و ابطال credential باقی مانده است.
 6. **پرداخت:** سفارش و بررسی دستی شناسه تراکنش وجود دارد؛ درگاه پرداخت و تأیید خودکار بانکی متصل نیست.
