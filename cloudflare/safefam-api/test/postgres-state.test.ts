@@ -9,7 +9,7 @@ test("Postgres state adapter reads and atomically upserts the singleton state", 
   const factory = (_connectionString: string): SqlClient => ({
     connect: async () => { connects++; },
     query: async (sql, values) => {
-      if (sql.startsWith('SELECT')) return { rows: row ? [{ state: row.state }] : [] };
+      if (sql.startsWith('SELECT')) return { rows: row ? [{ state: row.state, checksum: row.checksum }] : [] };
       assert.match(sql, /ON CONFLICT/);
       row = { id: values?.[0], state: JSON.parse(String(values?.[1])), checksum: values?.[2] };
       return { rows: [] };
