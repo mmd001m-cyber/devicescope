@@ -574,3 +574,30 @@ The work branch remains the only target for these code changes. A failed runner 
 - The workflow file was reviewed at this branch head: it requests `ubuntu-24.04`, starts a disposable PostgreSQL 16 service, and runs Worker tests/typecheck, backend install, Prisma validation/generation, migrations, import/seed/verify and backend typecheck. The workflow's backend install still falls back to `npm install` when no lockfile exists.
 - Decision: do not keep retrying the same hosted-runner configuration or change runner labels speculatively. The next external gate is owner-side GitHub Actions runner/billing/policy diagnosis. No budget or billing setting is changed by this engineering task.
 - In parallel, code work may continue only where source review supports a safe change. A backend lockfile will not be fabricated without a real Node/npm resolver. HYPERDRIVE remains disabled for operational traffic until remaining snapshot-backed domains are migrated and tested. No staging/production cutover is authorized.
+
+
+## 2026-12-31 — Snapshot dependency inventory from current Worker source
+
+A fresh source-level scan of `cloudflare/safefam-api/src/index.ts` at the current work-branch revision confirms the remaining legacy Store boundary. The following are still directly read or mutated through the in-memory `Store` object and `saveState`:
+
+- **Identity/session:** registration and login read/write `db.users` and `db.sessions`; `sessionUser()` resolves the session and user from those maps; logout and account-wide session invalidation mutate the same map.
+- **Recovery:** recovery rate limits and operation lifecycle use `db.rates`, `db.users`, `db.sessions`, and `db.recoveryOperations`.
+- **Rate limiting:** the shared `hit()` helper mutates `db.rates`; register, login, recovery, order, support and pairing routes invoke it.
+- **Orders/licenses:** user order creation/list/payment fallback, license list/redeem and admin quote/approve/reject paths still contain direct Store reads/writes. Normalized repository support in selected routes does not eliminate these legacy branches.
+- **Support:** user ticket creation/list and admin ticket list/reply still use `db.supportTickets`.
+- **Pairing compatibility:** pairing paths retain legacy Store lookups/branches alongside the normalized repository path; all mode branches must be reviewed together before declaring one source of truth.
+
+This is a static source inventory, not a runtime test. It does not prove that every branch is reachable in every environment; the exact Hyperdrive guards and route behavior still require targeted tests.
+
+### Implementation decision
+
+Do not attempt a broad rewrite in one commit. Migrate by bounded domain slices with repository interfaces and route-level tests, in this order:
+
+1. Identity and sessions (registration/login/session lookup/logout/revoke) because all authenticated routes depend on it.
+2. Recovery operations, including one-time code consumption and session invalidation in a transaction.
+3. Shared rate limiting with atomic database enforcement and explicit key/expiry semantics; the current snapshot array cannot provide cross-isolate concurrency guarantees.
+4. User and admin order/license paths, removing legacy fallback branches only after normalized behavior is covered.
+5. Support tickets and admin replies, with owner scoping and audit history.
+6. Remove snapshot-only state fields and the transitional global snapshot dependency only after a repository-wide search and tests prove no route still relies on them.
+
+Every slice requires unit/route tests plus PostgreSQL integration tests before the next slice is treated as complete. Keep the existing staging-only configuration and do not add a production Hyperdrive binding as a shortcut. CI runner recovery remains a prerequisite for claiming any test result.
