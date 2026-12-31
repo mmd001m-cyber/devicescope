@@ -1,0 +1,442 @@
+# DeviceScope — گزارش جامع مأموریت مهندسی و برنامه اجرای باقیمانده
+
+**تاریخ ثبت:** 2026-12-31  
+**مخزن:** `mmd001m-cyber/devicescope` (خصوصی)  
+**شاخه هدف:** `work/devicescope-unified-backend-redesign`  
+**Roadmap مرجع:** [ROADMAP-MASTER-2026-12-31.md](./ROADMAP-MASTER-2026-12-31.md)  
+**Commit مرجع ثبت‌شده در Roadmap:** `28d02a9acc3633582d24c7f4b1027c3728784780`  
+**وضعیت این سند:** گزارش عملیاتی وضعیت و برنامه ادامه کار؛ نه گواه تکمیل یا تأیید تست‌هایی که اجرا نشده‌اند.
+
+---
+
+## 1. مأموریت و اختیارات واگذارشده
+
+مالک پروژه از مهندس ارشد توسعه خواسته است مسیر باقی‌مانده DeviceScope از تحلیل تا تحویل، مرحله‌بندی و اجرا شود. دامنه مسئولیت:
+
+1. ممیزی ساختار مخزن، معماری، شاخه‌ها، کدها، قراردادهای API، دیتابیس، Android و CI.
+2. تبدیل Roadmap به گام‌های کوچک، قابل‌اندازه‌گیری و قابل‌آزمون.
+3. حفظ قابلیت‌های سالم موجود و تکمیل تدریجی بخش‌های ناقص، بدون بازنویسی بی‌دلیل.
+4. طراحی و اجرای تغییرات در شاخه کاری، با تست‌های متناسب و ثبت نتایج.
+5. تکمیل چرخه دستگاه، احراز هویت، رضایت، داده و همگام‌سازی، پنل وب، Android و زیرساخت staging.
+6. بررسی کنترل دسترسی، مالکیت داده، امنیت توکن‌ها، race condition، replay، idempotency و rollback.
+7. ثبت تصمیم‌ها، تغییرات، نتایج CI، موانع و گام بعد در Git.
+8. گزارش صادقانه و تفکیک‌شده درباره «کد موجود»، «تست اجراشده»، «تست موفق» و «اتصال/deploy واقعی».
+
+### مرز اختیارات و توقف امن
+
+اختیار توسعه و مدیریت شاخه کاری به معنی مجوز انجام عملیات پرریسک در محیط واقعی نیست. بدون تأیید صریح و جداگانه مالک، موارد زیر انجام نمی‌شوند:
+
+- merge به `main` یا شاخه انتشار؛
+- deploy یا انتشار عمومی/عملیاتی؛
+- تغییر secrets، متغیرهای حساس یا تنظیمات حساب واقعی Cloudflare؛
+- ساخت/تغییر Hyperdrive واقعی یا اتصال به دیتابیس عملیاتی؛
+- import، cutover یا migration روی Production؛
+- حذف داده یا خاموش‌کردن سرویس عملیاتی؛
+- امضای release با کلید مالک یا انتشار APK نهایی.
+
+هیچ secret، token، کلید امضا یا داده خصوصی نباید در Git یا پیام گفتگو قرار گیرد. در صورت نبود دسترسی فنی لازم، مقدار حدسی ساخته نمی‌شود و مانع مستند خواهد شد.
+
+---
+
+## 2. دسترسی‌ها و وضعیت محیط‌ها
+
+### 2.1 دسترسی GitHub
+
+بررسی metadata مخزن از طریق اتصال GitHub انجام شد:
+
+| مورد | نتیجه |
+|---|---|
+| مخزن | `mmd001m-cyber/devicescope` |
+| Visibility | Private |
+| Default branch | `main` |
+| شاخه کاری | `work/devicescope-unified-backend-redesign` |
+| مجوز اتصال گزارش‌شده توسط GitHub | `admin=true`, `maintain=true`, `push=true`, `pull=true` |
+| امکان خواندن فایل‌ها | تأییدشده |
+| امکان نوشتن فایل در شاخه کاری | از طریق GitHub API در دسترس |
+
+این مجوزها مربوط به اتصال GitHub حاضرند و نباید با دسترسی مستقیم به حساب Cloudflare، دیتابیس یا دستگاه Android اشتباه گرفته شوند.
+
+### 2.2 وضعیت محیط‌ها طبق اعلام مالک
+
+مالک اعلام کرده است:
+
+- GitHub Actions: آماده؛
+- Cloudflare/PostgreSQL Staging: آماده؛
+- دستگاه Android: آماده.
+
+این موارد به‌عنوان وضعیت اعلام‌شده مالک ثبت می‌شوند؛ اما از داخل ابزارهای فعلی، دسترسی مستقیم عملیاتی به داشبورد Cloudflare، PostgreSQL یا دستگاه Android در اختیار نیست. بنابراین آماده‌بودن آن‌ها هنوز با اتصال مستقیم، اجرای migration، تست روی دستگاه یا مشاهده log تأیید نشده است. در صورت فراهم‌شدن workflow یا خروجی قابل‌دسترسی، این وضعیت باید راستی‌آزمایی شود.
+
+### 2.3 محدودیت ابزار اجرایی فعلی
+
+- اتصال GitHub برای خواندن و نوشتن مستندات/فایل‌ها در دسترس است.
+- ابزار shell محلی برای clone، اجرای مستقیم تست‌ها و build در این نشست موجود نیست.
+- ابزار مستقیم کنترل Cloudflare یا Android در ابزارهای متصل فعلی شناسایی نشده است.
+- GitHub Actions مسیر قابل‌استفاده برای اجرای تست از راه دور است؛ ولی تخصیص runner در آخرین تلاش‌ها پیش از اجرای stepها شکست خورده است.
+
+---
+
+## 3. معماری و خط مبنای پروژه
+
+اجزای اصلی ثبت‌شده در Roadmap:
+
+| مسیر | مسئولیت |
+|---|---|
+| `web/` | پنل وب فارسی |
+| `cloudflare/safefam-api/` | API اصلی و منطق Worker |
+| `cloudflare/user-manager/` | سرویس مدیریت کدهای بازیابی |
+| `android/` | عامل Android |
+| `backend/prisma/` | مدل داده و migrationهای PostgreSQL |
+| `backend/src/services/` | سرویس‌های دسترسی دستگاه و رضایت |
+| `docs/` | معماری، قرارداد API، runbook و گزارش وضعیت |
+| `.github/workflows/phase2.yml` | workflow آزمون‌های فاز دوم |
+
+### معماری مقصد
+
+- PostgreSQL منبع اصلی داده پایدار؛
+- Prisma برای schema و migration نسخه‌دار؛
+- Cloudflare Workers برای API، احراز هویت، کنترل دسترسی و orchestration؛
+- Hyperdrive برای اتصال Worker به PostgreSQL؛
+- Durable Objects با نقش محدود هماهنگی/سریال‌سازی، نه مخزن جامع کاربران و دستگاه‌ها؛
+- Android Agent آشکار و رضایت‌محور؛
+- پنل وب متصل به API واحد.
+
+### تصمیم‌های فنی و امنیتی مهم
+
+1. مهاجرت مرحله‌ای از snapshot/legacy state به PostgreSQL؛
+2. عدم ایجاد دو منبع حقیقت و پرهیز از dual-write ناامن؛
+3. محدودسازی queryها به مالک داده از داخل SQL؛
+4. transaction، constraint، idempotency و کنترل concurrency برای عملیات حساس؛
+5. ذخیره hash توکن و امکان revoke/rotation؛
+6. fail-closed در صورت خطای DB یا checksum نامعتبر؛
+7. staging قبل از هر تصمیم production؛
+8. عدم فعال‌سازی permissionهای ناشناخته Android به‌صورت خودکار؛
+9. رضایت روشن و قابل لغو؛
+10. ممنوعیت پایش مخفیانه، keylogging، ضبط مخفیانه و استخراج محتوای خصوصی برنامه‌های ثالث.
+
+---
+
+## 4. آنچه طبق ممیزی Roadmap در کد موجود گزارش شده است
+
+این بخش خلاصه وضعیت توصیف‌شده در Roadmap است؛ هر مورد باید در ادامه با شاخه و تست جاری دوباره تطبیق داده شود.
+
+### 4.1 حساب و احراز هویت
+
+- ثبت‌نام و ورود با نام کاربری/رمز؛
+- هش رمز با PBKDF2 و salt مستقل؛
+- نشست مرورگر با کوکی `HttpOnly; Secure; SameSite=Strict`؛
+- خروج و ابطال نشست‌ها؛
+- بازیابی حساب با کد یک‌بارمصرف قوی؛
+- rate limiting؛
+- **باقی‌مانده:** انتقال کامل users/sessions و مسیرهای مرتبط از snapshot سازگاری به مدل normalized PostgreSQL.
+
+### 4.2 دستگاه و Android
+
+- pairing با کد کوتاه‌عمر و توکن اختصاصی؛
+- ذخیره امن توکن با Android Keystore و AES-GCM؛
+- WorkManager برای sync دوره‌ای؛
+- گزارش UsageStats با مجوز Android؛
+- مکان اضطراری با foreground notification و مجوز/رضایت؛
+- دریافت فرمان/تنظیمات و ثبت acknowledgement؛
+- revoke/unpair و پاک‌سازی اعتبارنامه محلی؛
+- **باقی‌مانده:** انتقال pairing/create و تمام read/writeهای چرخه دستگاه به PostgreSQL، و آزمون واقعی روی دستگاه.
+
+### 4.3 رضایت و حریم خصوصی
+
+- ثبت رضایت روی دستگاه؛
+- رد رویدادهای پیش از رضایت معتبر؛
+- پاک‌سازی صف محلی پس از لغو رضایت؛
+- کنترل timestamp؛
+- تست رقابت هم‌زمان تصمیم‌های رضایت؛
+- **باقی‌مانده:** انتقال کامل consent، telemetry و sync batches به مدل نرمال‌شده و آزمون end-to-end.
+
+### 4.4 سفارش، پرداخت و لایسنس
+
+- سفارش و مشاهده سفارش‌های کاربر؛
+- ثبت شناسه تراکنش برای بررسی دستی؛
+- صدور لایسنس پس از تأیید مدیر و امضای HMAC؛
+- کنترل‌های مالکیت و idempotency در مسیرهای PostgreSQL گزارش شده‌اند؛
+- **باقی‌مانده:** اتصال درگاه پرداخت واقعی/تأیید خودکار، در صورت نیاز محصول و پس از تعیین provider و الزامات آن.
+
+### 4.5 پنل وب و مدیریت
+
+- صفحات اصلی دستگاه، سفارش، لایسنس و پشتیبانی به API متصل شده‌اند؛
+- آمار داشبورد از API احراز هویت‌شده؛
+- **باقی‌مانده:** ممیزی تمام دکمه‌ها و placeholderها، UX و E2E، RBAC/MFA/audit و تکمیل پنل مدیریت.
+
+### 4.6 PostgreSQL و Hyperdrive
+
+- Prisma schema و migrationهای نسخه‌دار وجود دارند؛
+- importer با dry-run پیش‌فرض و verify گزارش شده است؛
+- adapter مربوط به PostgreSQL و checksum snapshot وجود دارد؛
+- بخش‌هایی از devices/licenses/orders به queryهای normalized منتقل شده‌اند؛
+- **باقی‌مانده:** pairing/create، users/sessions، consent/telemetry و sync؛ تنظیم binding واقعی Hyperdrive؛ staging import و reconciliation واقعی.
+
+### 4.7 Android release
+
+- قابلیت‌های پایه Agent طبق Roadmap موجودند؛
+- **باقی‌مانده:** build variants، حذف endpoint ثابت staging از artifact نهایی، آزمون نصب/ارتقا و جریان‌های اصلی روی دستگاه واقعی، و ساخت APK release با کلید امن مالک.
+
+---
+
+## 5. وضعیت پیشرفت واقعی تا این لحظه
+
+### 5.1 کارهایی که در این مأموریت انجام شده‌اند
+
+1. Roadmap اصلی در شاخه کاری خوانده و مبنای برنامه‌ریزی قرار داده شده است.
+2. ساختار معماری، بخش‌های موجود، تصمیم‌های فنی و فازهای باقی‌مانده استخراج شده‌اند.
+3. دسترسی GitHub و مجوزهای اتصال بررسی شده‌اند.
+4. workflow مربوط به فاز دوم شناسایی شده است.
+5. اجرای CI قبلی و شکست‌های گزارش‌شده بررسی شده‌اند.
+6. تلاش برای اجرای مجدد jobهای ناموفق انجام شده است.
+7. پس از retry، attempt جدید ساخته شده اما job باز هم پیش از اولین step متوقف شده است.
+8. برنامه فازبندی و معیارهای پذیرش برای ادامه مسیر تعیین شده‌اند.
+9. این سند جامع برای ثبت وضعیت، برنامه و موانع در Git آماده شده است.
+
+### 5.2 مواردی که هنوز انجام نشده‌اند
+
+- در این مأموریت تا زمان ثبت این سند، تغییر کد محصول یا migration جدیدی commit نشده است.
+- تست‌های کامل کد فعلی در محیط محلی اجرا نشده‌اند.
+- تست‌های CI اخیر به دلیل شکست تخصیص runner به مرحله اجرای stepها نرسیده‌اند.
+- staging migration واقعی انجام نشده است.
+- Hyperdrive واقعی در حساب مالک از این نشست ساخته/تنظیم نشده است.
+- تست end-to-end روی دستگاه Android انجام نشده است.
+- APK نهایی build، امضا و تحویل نشده است.
+- deploy یا merge به main انجام نشده است.
+
+### 5.3 وضعیت CI و شواهد
+
+Workflow: `.github/workflows/phase2.yml`
+
+- یک baseline موفق قبلی با شناسه run گزارش‌شده `52999155176` وجود دارد؛ این نتیجه جایگزین تست commitهای بعدی نیست.
+- runهای ناموفق قبلی: `53013752575`، `53014989829`، `53015050719` و `53015131316`.
+- آخرین retry روی run `53015131316` انجام شد.
+- job جدید پس از retry نیز قبل از اولین step متوقف شد؛ بنابراین log تست یا نتیجه واقعی تست برای آن attempt تولید نشده است.
+- علت قطعی از شواهد موجود اثبات نشده؛ احتمال runner provisioning/quota/policy وجود دارد، اما نباید به‌عنوان علت قطعی ثبت شود.
+- **نتیجه معتبر فعلی:** CI برای commit جاری هنوز تأیید کامل نشده و تست‌های محصول از این اجرای ناموفق قابل قضاوت نیستند.
+
+پیوند آخرین run:
+https://github.com/mmd001m-cyber/devicescope/actions/runs/53015131316
+
+---
+
+## 6. نقشه اجرای باقیمانده — خردشده به گام‌های قابل تحویل
+
+هر گام باید در یک PR/commit محدود یا تغییر منطقی کوچک انجام شود. گام بعدی تنها پس از معیار پذیرش گام جاری آغاز می‌شود؛ در مواردی که وابستگی فنی اجازه دهد، کارهای مستقل می‌توانند جداگانه پیش بروند.
+
+### فاز A — CI و خط مبنا (P0)
+
+**A1.** بررسی تنظیمات workflow، trigger، permissions، runner labels، concurrency و timeout.  
+**A2.** تشخیص علت عدم تخصیص runner از Actions UI و logهای job/service.  
+**A3.** رفع تنظیمات/محدودیت runner با مجوز لازم؛ عدم تغییر secret یا account setting بدون تأیید مالک.  
+**A4.** اجرای مجدد workflow روی commit جاری.  
+**A5.** ثبت log و نتیجه هر job؛ رفع خطاهای واقعی تست به‌صورت جداگانه.
+
+**معیار عبور:** job به runner تخصیص یابد، تمام stepها اجرا شوند و تست‌های Worker، PostgreSQL، Prisma، migration، seed و typecheck مطابق workflow سبز باشند.
+
+### فاز B — چرخه عمر دستگاه در PostgreSQL (P0)
+
+**B1.** ممیزی endpointهای pairing و مدل‌های Device/PairingCode.  
+**B2.** طراحی transaction واحد برای اعتبارسنجی و مصرف pairing code.  
+**B3.** ساخت Device و کنترل license/seat در همان جریان اتمیک.  
+**B4.** ذخیره hash توکن و نمایش token خام فقط در پاسخ مجاز اولیه.  
+**B5.** جلوگیری از replay، مصرف دوباره کد و ساخت هم‌زمان duplicate.  
+**B6.** یکپارچه‌سازی revoke/unpair/token rotation.  
+**B7.** انتقال permissions، settings، sync status و گزارش‌ها با کنترل مالکیت و pagination.  
+**B8.** انتقال consent و event writeها با زمان‌سنجی و idempotency.  
+**B9.** افزودن تست‌های repository، routing، race، replay، ownership و fail-closed.
+
+**معیار عبور:** دستگاه تازه pair شده در normalized DB و فهرست مالک دیده شود؛ token باطل‌شده دیگر کار نکند؛ درخواست غیرمجاز دستگاه نسازد؛ تمام تست‌ها سبز باشند.
+
+### فاز C — کاربران و نشست‌ها (P0)
+
+**C1.** inventory کامل تمام read/writeهای users و sessions در Worker و User Manager.  
+**C2.** تطبیق Prisma schema با مدل واقعی و legacy.  
+**C3.** طراحی مهاجرت اتمیک register/login/session creation/lookup/logout/logout-all.  
+**C4.** انتقال recovery و rate limiting بدون افشای کد خام یا امکان replay.  
+**C5.** تصمیم مستند درباره ادغام یا adapter سرویس User Manager.  
+**C6.** تست expiry، revocation، fixation، brute force، reset، replay و tenant isolation.  
+**C7.** تست سازگاری پنل و Android با قرارداد auth.
+
+**معیار عبور:** همه مسیرهای auth/session در staging از منبع واحد استفاده کنند؛ نشست باطل‌شده در تمام مسیرها رد شود و حساب legacy بدون برنامه مهاجرت از دست نرود.
+
+### فاز D — رضایت، telemetry و sync (P1)
+
+**D1.** انتقال consent_records و current consent با تاریخچه قابل ممیزی.  
+**D2.** انتقال usage/activity/location events و sync batches به جداول مستقل.  
+**D3.** تعریف unique key برای idempotency.  
+**D4.** کنترل مالکیت، token، consent version، timestamp و retention.  
+**D5.** retry/backoff و مدیریت قطع/وصل شبکه Android.  
+**D6.** پاک‌سازی صف محلی و توقف ارسال پس از revoke.  
+**D7.** انتقال command/settings/ack lifecycle.  
+**D8.** تست duplicate، replay، stale event، revoke هم‌زمان و داده خارج از محدوده.
+
+**معیار عبور:** فقط داده مجاز و دارای رضایت معتبر جمع‌آوری شود؛ تکرارها idempotent باشند؛ گزارش پنل با DB تطبیق داشته باشد.
+
+### فاز E — مهاجرت staging (P1)
+
+**E1.** راستی‌آزمایی PostgreSQL staging و Hyperdrive در حساب مالک.  
+**E2.** بررسی binding و متغیرها بدون نمایش/ثبت secret.  
+**E3.** تهیه snapshot امن و اجرای dry-run.  
+**E4.** کنترل شمارش، checksum، UUID و cross-reference.  
+**E5.** import فقط روی دیتابیس خالی staging.  
+**E6.** اجرای verify و reconciliation.  
+**E7.** تست login/recovery/pairing/revoke/license/order/sync/report.  
+**E8.** backup/restore و rollback عملی.  
+**E9.** تست بار و پایش خطا.  
+**E10.** ثبت تصمیم cutover آزمایشی و اخذ تأیید مالک.
+
+**معیار عبور:** checksum و شمارش‌ها تطبیق داشته باشند؛ backup/restore و rollback واقعاً آزموده شوند؛ هیچ اقدام Production بدون تأیید جداگانه انجام نشود.
+
+### فاز F — امنیت و پنل مدیریت (P1)
+
+**F1.** تعریف RBAC و scope نقش‌ها.  
+**F2.** MFA برای مدیران.  
+**F3.** محدودکردن shared admin token به automation کنترل‌شده.  
+**F4.** audit log برای عملیات حساس.  
+**F5.** حفاظت CSRF/CORS، session policy، headers و rate limit.  
+**F6.** redaction داده حساس در log و UI.  
+**F7.** تست IDOR، privilege escalation، brute force و cross-tenant access.
+
+**معیار عبور:** دسترسی مدیران حداقلی و قابل ممیزی باشد؛ secret در browser bundle یا log افشا نشود.
+
+### فاز G — پنل وب (P1/P2)
+
+**G1.** inventory همه صفحه‌ها، دکمه‌ها، placeholderها و داده demo.  
+**G2.** تثبیت API client و contract.  
+**G3.** تکمیل RTL، responsive و حالت‌های loading/empty/error/denied/retry.  
+**G4.** تکمیل auth، dashboard، devices، orders، licenses و support.  
+**G5.** اتصال همه actionها به endpoint واقعی یا disabled شفاف.  
+**G6.** تست E2E جریان‌های حیاتی و accessibility.
+
+**معیار عبور:** داده ساختگی به‌عنوان واقعی نمایش داده نشود و جریان‌های اصلی روی موبایل و دسکتاپ آزمون شوند.
+
+### فاز H — Android Agent و APK (P1/P2)
+
+**H1.** ممیزی Gradle، SDK، manifest، permissionها و build variants.  
+**H2.** تثبیت pairing، secure token storage، unpair و revoke.  
+**H3.** تثبیت WorkManager، sync، retry/backoff و idempotency.  
+**H4.** مدیریت شفاف Usage Access و Location permission.  
+**H5.** foreground service فقط با اعلان و شروع آشکار.  
+**H6.** نمایش اتصال، آخرین sync، خطا و permission status.  
+**H7.** آزمون روی دستگاه واقعی و نسخه‌های پشتیبانی‌شده.  
+**H8.** حذف endpoint ثابت staging از release artifact و جداسازی config محیط‌ها.  
+**H9.** تست نصب، ارتقا، pairing، sync، revoke و uninstall.  
+**H10.** build و امضای APK release با کلید امن مالک؛ ثبت checksum و راهنمای نصب.
+
+**معیار عبور:** APK واقعاً build و روی دستگاه واقعی نصب/آزمون شده باشد؛ revoke و لغو رضایت مؤثر باشند؛ هیچ permission مخفی یا بی‌دلیل درخواست نشود.
+
+### فاز I — عملیات و انتشار (P2/P3)
+
+**I1.** جداسازی development/staging/production.  
+**I2.** metrics، structured logs، tracing و alerting بدون داده حساس.  
+**I3.** تست بار و ظرفیت.  
+**I4.** backup schedule و restore drill.  
+**I5.** incident response و rollback runbook.  
+**I6.** بررسی dependency و vulnerability.  
+**I7.** release candidate و checklist.  
+**I8.** انتشار فقط پس از تأیید صریح مالک.
+
+**معیار عبور:** CI سبز، E2E و تست دستگاه موفق، backup restore آزموده، ریسک بحرانی بسته و release توسط مالک تأیید شده باشد.
+
+---
+
+## 7. ماتریس تست اجباری
+
+برای هر گام، تست‌ها بر اساس دامنه انتخاب و نتیجه واقعی ثبت می‌شوند:
+
+| لایه | نمونه آزمون‌های الزامی |
+|---|---|
+| Unit | validation، token hashing، policy، state transition، timestamp |
+| Repository/DB | transaction، constraints، ownership scope، rollback |
+| Integration | Worker + PostgreSQL + Prisma + Hyperdrive |
+| Contract | schema و status/error response سازگار با Web و Android |
+| Concurrency | pairing هم‌زمان، مصرف کد، revoke و consent race |
+| Security | IDOR، tenant isolation، replay، brute force، privilege escalation، secret leakage |
+| Migration | dry-run، checksum، reconciliation، empty DB guard، rollback |
+| Web E2E | register/login، device lifecycle، order/license، support، admin |
+| Android | install/upgrade، permissions، pairing، sync، revoke، offline retry |
+| Release | CI، build artifact، signing، checksum، backup/restore، runbook |
+
+**قاعده:** هیچ تستی صرفاً به دلیل وجود فایل تست «موفق» محسوب نمی‌شود. تست باید اجرا شده باشد و نتیجه/log قابل بررسی داشته باشد.
+
+---
+
+## 8. ریسک‌ها و وابستگی‌های اصلی
+
+| ریسک | اثر | کنترل |
+|---|---|---|
+| runner پیش از اولین step متوقف می‌شود | عدم امکان تأیید CI جاری | بررسی Actions و runner logs، سپس rerun |
+| pairing هنوز کامل normalized نیست | ناسازگاری device state | تکمیل فاز B پیش از فعال‌سازی production Hyperdrive |
+| auth/session هنوز snapshot-based است | دو منبع حقیقت و خطر ناسازگاری | مهاجرت یکپارچه فاز C |
+| Hyperdrive واقعی از این نشست تأیید نشده | اتصال DB نامطمئن | راستی‌آزمایی binding توسط مالک/محیط |
+| staging import واقعی انجام نشده | صحت مهاجرت اثبات نشده | فاز E با checksum و rollback |
+| RBAC/MFA/audit کامل نیست | ریسک دسترسی مدیریتی | فاز F |
+| Android واقعی کامل آزموده نشده | ریسک تفاوت دستگاه/OEM | فاز H |
+| endpoint staging در تنظیمات build | خطر artifact اشتباه | build variants و تست config |
+| درگاه پرداخت متصل نیست | پرداخت خودکار وجود ندارد | تصمیم محصول و اتصال provider معتبر |
+| release key متعلق به مالک | مانع build امضاشده | مدیریت خارج از Git |
+
+---
+
+## 9. ترتیب اجرایی پیشنهادی از این نقطه
+
+1. **اولویت فوری:** رفع مانع GitHub Actions و رسیدن به baseline سبز.
+2. تکمیل pairing/device lifecycle در PostgreSQL.
+3. تکمیل read/writeهای device، consent و sync.
+4. مهاجرت یکپارچه user/session/recovery.
+5. اجرای staging migration، reconciliation و rollback drill.
+6. تکمیل RBAC/MFA/audit.
+7. تکمیل پنل وب و E2E.
+8. تکمیل Android، تست فیزیکی و APK.
+9. observability، backup/restore، امنیت و release readiness.
+10. گزارش نهایی و اخذ تأیید مالک برای merge/deploy/cutover.
+
+---
+
+## 10. قالب ثبت پیشرفت هر گام
+
+برای هر گام، این موارد باید در همین سند یا گزارش تکمیلی ثبت شوند:
+
+- شناسه گام و هدف؛
+- شاخه و commit مبنا؛
+- فایل‌های تغییرکرده؛
+- تصمیم معماری؛
+- تست‌های اجراشده و فرمان/Workflow مربوط؛
+- نتیجه تست و لینک log؛
+- تست‌های اجرا نشده و علت؛
+- ریسک و راه برگشت؛
+- commit/PR خروجی؛
+- نیاز یا عدم نیاز به تأیید مالک.
+
+### وضعیت کلی در زمان ثبت
+
+| حوزه | وضعیت |
+|---|---|
+| Roadmap و برنامه‌ریزی | بررسی و مرحله‌بندی شده |
+| دسترسی GitHub | اتصال read/write و مجوز admin/maintain/push/pull تأیید شده |
+| CI baseline جاری | مسدود؛ runner قبل از step متوقف شده |
+| Device lifecycle normalized | ناقص؛ pairing/create باقی است |
+| Users/sessions normalized | ناقص |
+| Consent/telemetry normalized | ناقص |
+| Hyperdrive واقعی | از این نشست تأیید نشده |
+| Staging import واقعی | انجام‌نشده/تأییدنشده |
+| RBAC/MFA/audit | باقی‌مانده |
+| Web E2E نهایی | باقی‌مانده |
+| Android device E2E | باقی‌مانده |
+| APK release | build/sign/تحویل تأیید نشده |
+| Production merge/deploy | انجام نشده؛ نیازمند تأیید مالک |
+
+---
+
+## 11. مراجع
+
+- [Roadmap جامع](./ROADMAP-MASTER-2026-12-31.md)
+- [Unified architecture execution plan](./EXECUTION-PLAN-UNIFIED-ARCHITECTURE.md)
+- [API client contract baseline](./API-CLIENT-CONTRACT-BASELINE.md)
+- [Non-APK completion status](./NON_APK_COMPLETION_STATUS.md)
+- [Staging state migration runbook](./STAGING-STATE-MIGRATION-RUNBOOK.md)
+- [آخرین CI run بررسی‌شده](https://github.com/mmd001m-cyber/devicescope/actions/runs/53015131316)
+
+---
+
+**تعهد گزارش‌دهی:** این سند وضعیت را در لحظه ثبت منعکس می‌کند. با هر commit، اجرای CI، تست staging یا تست دستگاه باید به‌روزرسانی شود. هیچ مرحله‌ای تا زمانی که معیار پذیرش آن با شواهد قابل بررسی پاس نشده، Done اعلام نمی‌شود.
