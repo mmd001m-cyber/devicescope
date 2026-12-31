@@ -34,7 +34,7 @@ async function loadDeviceDetails(id){
 async function createPairingCode(){const root=document.getElementById('pairingResult');root.textContent='در حال ساخت…';try{const d=await apiRequest('/devices/pairing-code',{method:'POST',body:JSON.stringify({})});root.textContent='کد: '+d.code+' | اعتبار تا: '+faDate(d.expiresAt)}catch(e){root.textContent='خطا: '+e.message}}
 async function logoutUser(){try{await apiRequest('/auth/logout',{method:'POST',body:'{}'});window.registeredUsername=null;showPage('login');alert('از حساب خارج شدید.')}catch(e){alert('خروج ناموفق بود: '+e.message)}}
 async function recoverAccount(){const username=document.getElementById('recovername').value.trim().toLowerCase(),recoveryCode=document.getElementById('recovercode').value.trim(),password=document.getElementById('recoverpass1').value,confirmPassword=document.getElementById('recoverpass2').value,result=document.getElementById('recoverResult');result.classList.remove('hide');if(!username||!/^[a-f0-9]{64}$/i.test(recoveryCode)||password.length<12||password!==confirmPassword){result.textContent='نام کاربری، کد بازیابی ۶۴ رقمی و دو رمز یکسان (حداقل ۱۲ نویسه) لازم است.';return}result.textContent='در حال اعتبارسنجی و بازیابی…';try{const codeDigest=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(recoveryCode.toLowerCase()))),x=>x.toString(16).padStart(2,'0')).join('');const operationKey='devicescope:recovery:'+username+':'+codeDigest;let operationId=sessionStorage.getItem(operationKey);if(!operationId){operationId=crypto.randomUUID();sessionStorage.setItem(operationKey,operationId)}const data=await apiRequest('/auth/recover',{method:'POST',body:JSON.stringify({username,recoveryCode,newPassword:password,operationId})});if(!Array.isArray(data.recoveryCodes)||data.recoveryCodes.length!==1||data.recoveryCodes.some(x=>typeof x!=='string'||!/^[a-f0-9]{64}$/i.test(x)))throw new Error('پاسخ کدهای جدید معتبر نیست؛ با پشتیبانی تماس بگیرید.');sessionStorage.removeItem(operationKey);result.textContent='رمز با موفقیت تغییر کرد. نشست‌های قبلی باطل شدند. اکنون با رمز جدید وارد شوید. کد بازیابی جدید را همین حالا در محل امن ذخیره کنید: '+data.recoveryCodes[0];window.registeredUsername=data.username;document.getElementById('recovercode').value='';document.getElementById('recoverpass1').value='';document.getElementById('recoverpass2').value='';}catch(e){result.textContent='بازیابی تکمیل نشده یا نیازمند تلاش دوباره است: '+e.message+'؛ همان کد و رمز را وارد کنید تا عملیات نیمه‌تمام با همان شناسه ادامه یابد.'}}
-async function loginUser(){const username=document.getElementById('loginname').value.trim().toLowerCase(),password=document.getElementById('loginpassword').value;if(!username||!password){alert('نام کاربری و رمز عبور را وارد کنید.');return}try{const d=await apiRequest('/auth/login',{method:'POST',body:JSON.stringify({username,password})});window.registeredUsername=d.username;document.getElementById('account').querySelector('.card p').textContent='نام کاربری: '+d.username;showPage('dashboard')}catch(e){alert('ورود ناموفق بود: '+e.message)}}
+async function loginUser(){const username=document.getElementById('loginname').value.trim().toLowerCase(),password=document.getElementById('loginpassword').value;if(!username||!password){alert('نام کاربری و رمز عبور را وارد کنید.');return}try{const d=await apiRequest('/auth/login',{method:'POST',body:JSON.stringify({username,password})});window.registeredUsername=d.username;document.getElementById('account').querySelector('.card p').textContent='نام کاربری: '+d.username;showPage('dashboard');loadDashboardSummary()}catch(e){alert('ورود ناموفق بود: '+e.message)}}
 function showPage(id,btn){document.querySelectorAll('.page').forEach(x=>x.classList.remove('active'));let el=document.getElementById(id);if(el)el.classList.add('active');if(id==='hosts')renderHosts();if(btn){document.querySelectorAll('.nav').forEach(x=>x.classList.remove('active'));btn.classList.add('active')}if(['dashboard','licenses','buy','orders','support','account','devices','theft'].includes(id)){document.getElementById('workspace').classList.add('active');document.querySelectorAll('#workspace .page').forEach(x=>x.classList.remove('active'));document.getElementById(id).classList.add('active');if(id==='devices')loadDevices()}}
 
 let hosts=[{id:1,name:'سرور اصلی',url:'https://api.example.com',note:'هاست پیش‌فرض نمایشی',active:true,isDefault:true},{id:2,name:'سرور پشتیبان',url:'https://backup.example.com',note:'هاست پشتیبان نمایشی',active:true,isDefault:false}];
@@ -56,8 +56,38 @@ function beginPasskeySetup(){updatePasskeySupport();if(!passkeySupported()){aler
 function showPasskeyHelp(){alert('Passkey روش ورود امن با اثر انگشت، تشخیص چهره، PIN دستگاه یا کلید امنیتی است. اطلاعات بیومتریکی روی دستگاه می‌ماند؛ سرور فقط کلید عمومی را ذخیره می‌کند. برای بازیابی حساب، دستگاه دوم یا کدهای بازیابی را نگه دارید.')}
 function toggle(id,btn){let x=document.getElementById(id);x.type=x.type==='password'?'text':'password';btn.textContent=x.type==='password'?'◉':'◌'}
 async function generateRecovery(){const n=document.getElementById('regname').value.trim().toLowerCase(),a=document.getElementById('pass1').value,b=document.getElementById('pass2').value;if(n.length<4||a.length<12||a!==b){alert('نام کاربری باید حداقل ۴ نویسه و رمزها یکسان و حداقل ۱۲ نویسه باشند.');return}try{const d=await apiRequest('/auth/register',{method:'POST',body:JSON.stringify({username:n,password:a})});const codes=d.recoveryCodes||[];if(codes.length!==1||typeof codes[0]!=='string'||!/^[a-f0-9]{64}$/i.test(codes[0]))throw new Error('کد بازیابی معتبر از سرور دریافت نشد.');document.getElementById('codeA').value=codes[0];document.getElementById('recovery').classList.remove('hide');window.registeredUsername=d.username;document.getElementById('regname').disabled=true;document.getElementById('pass1').disabled=true;document.getElementById('pass2').disabled=true;}catch(e){alert('ثبت‌نام انجام نشد: '+e.message)}}
-function completeRegister(){if(!document.getElementById('saved').checked){alert('ابتدا ذخیره کدهای بازیابی را تأیید کنید.');return}if(!window.registeredUsername){alert('ابتدا ثبت‌نام را از سرور انجام دهید.');return}document.getElementById('account').querySelector('.card p').textContent='نام کاربری: '+window.registeredUsername;showPage('dashboard')}
-window.addEventListener("load",()=>{updatePasskeySupport();apiRequest('/auth/me').then(d=>{window.registeredUsername=d.username;}).catch(()=>{});});
+function completeRegister(){if(!document.getElementById('saved').checked){alert('ابتدا ذخیره کدهای بازیابی را تأیید کنید.');return}if(!window.registeredUsername){alert('ابتدا ثبت‌نام را از سرور انجام دهید.');return}document.getElementById('account').querySelector('.card p').textContent='نام کاربری: '+window.registeredUsername;showPage('dashboard');loadDashboardSummary()}
+async function loadDashboardSummary(){
+  const stats=[...document.querySelectorAll("#dashboard .stat")];
+  if(stats.length<3)return;
+  stats.forEach(x=>{x.textContent="…";});
+  try{
+    const [devices,licenses,orders]=await Promise.all([
+      apiRequest("/devices"),apiRequest("/licenses"),apiRequest("/orders")
+    ]);
+    const active=licenses.filter(x=>x.active);
+    const seats=active.reduce((sum,x)=>sum+(Number(x.seats)||0),0);
+    const pending=orders.filter(x=>["awaiting_quote","awaiting_payment","pending_review"].includes(x.status)).length;
+    [active.length,seats,pending].forEach((value,i)=>{stats[i].textContent=String(value);});
+  }catch(e){
+    stats.forEach(x=>{x.textContent="—";});
+    const note=document.querySelector("#dashboard .hero p");
+    if(note)note.textContent="دریافت آمار از سرور ممکن نشد: "+e.message;
+  }
+}
+async function restoreSession(){
+  try{
+    const d=await apiRequest("/auth/me");
+    window.registeredUsername=d.username;
+    const account=document.querySelector("#account .card p");
+    if(account)account.textContent="نام کاربری: "+d.username;
+    showPage("dashboard");
+    await loadDashboardSummary();
+  }catch(_){
+    window.registeredUsername=null;
+  }
+}
+window.addEventListener("load",()=>{updatePasskeySupport();restoreSession();});
 
 async function refreshTheftDevices(){const s=document.getElementById('theftStatus'),sel=document.getElementById('theftDevice');s.textContent='در حال دریافت فهرست دستگاه‌ها…';try{const rows=await apiRequest('/devices');sel.innerHTML='';if(!rows.length){sel.innerHTML='<option value="">دستگاهی متصل نیست</option>';s.textContent='هیچ دستگاه متصل‌شده‌ای برای این حساب ثبت نشده است.';return}rows.forEach(d=>{const o=document.createElement('option');o.value=d.id;o.textContent=d.name+' · '+d.model+' · '+(d.connectionStatus==='online'?'آنلاین':'آفلاین');sel.append(o)});s.textContent='فهرست دستگاه‌ها دریافت شد.'}catch(e){s.textContent='خطا: '+e.message}}
 async function declareTheft(){const id=document.getElementById('theftDevice').value,s=document.getElementById('theftStatus');if(!id){s.textContent='ابتدا یک دستگاه انتخاب کنید.';return}if(!confirm('اعلام سرقت برای این دستگاه ثبت شود؟'))return;s.textContent='در حال ثبت درخواست اضطراری…';try{const d=await apiRequest('/devices/'+id+'/emergency',{method:'POST',body:JSON.stringify({reason:'theft_reported_from_owner_panel'})});s.textContent='درخواست اضطراری در سرور ثبت شد: '+faDate(d.requestedAt)+'. سرویس آماده‌باش مکان باید قبلاً روی گوشی با رضایت روشن شده باشد؛ در غیر این صورت مکان‌یابی از راه دور شروع نمی‌شود.';await loadTheftReport()}catch(e){s.textContent='ثبت درخواست ناموفق بود: '+e.message}}
