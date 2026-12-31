@@ -133,3 +133,38 @@ test("SOS test events are rejected when activity consent is absent", async () =>
   }));
   assert.equal(response.status, 403);
 });
+
+test("owner device revocation clears consent and invalidates the old agent token", async () => {
+  const agentToken = "d".repeat(64);
+  const { api, store, ownerId, deviceId } = fixture();
+  store.sessions[await digest(browserToken)] = { userId: ownerId, expiresAt: Date.now() + 60_000 };
+  const device = store.devices[deviceId];
+  device.userId = ownerId;
+  device.owner = "owner";
+  device.tokenHash = await digest(agentToken);
+  device.consents = {
+    location: { granted: true, decidedAt: Date.now() - 1_000, noticeVersion: "v1", source: "on_device" },
+    activity: { granted: true, decidedAt: Date.now() - 1_000, noticeVersion: "v1", source: "on_device" },
+  };
+  device.emergencyMode = true;
+  device.emergencyCommandId = crypto.randomUUID();
+
+  const revoked = await api.fetch(new Request(`https://devicescope.test/api/v1/devices/${deviceId}/revoke`, {
+    method: "POST",
+    headers: {
+      cookie: `ds_session=${browserToken}`,
+      "x-requested-with": "devicescope",
+      "content-type": "application/json",
+    },
+    body: "{}",
+  }));
+  assert.equal(revoked.status, 200);
+  assert.equal(store.devices[deviceId].revokedAt > 0, true);
+  assert.deepEqual(store.devices[deviceId].consents, {});
+  assert.equal(store.devices[deviceId].emergencyMode, false);
+
+  const oldToken = await api.fetch(new Request("https://devicescope.test/api/v1/agent/settings", {
+    headers: { authorization: `Bearer ${agentToken}` },
+  }));
+  assert.equal(oldToken.status, 401);
+});
