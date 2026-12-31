@@ -71,3 +71,47 @@ test("normalized device repository always closes a connected client after query 
   await assert.rejects(() => repo.listOwnedDevices(ownerId), /database unavailable/);
   assert.equal(ended, true);
 });
+
+test("device revocation is owner-scoped, rotates the token hash and clears consent/emergency state", async () => {
+  const capture: { sql?: string; values?: unknown[]; ended?: boolean } = {};
+  const revokedAt = new Date("2026-12-31T12:00:00.000Z");
+  const repo = new PostgresDeviceRepository("postgres://test", () => fakeClient([{ revoked_at: revokedAt }], capture));
+  const result = await repo.revokeOwnedDevice(
+    ownerId, "22222222-2222-4222-8222-222222222222",
+    "a".repeat(64), revokedAt,
+  );
+  assert.match(capture.sql ?? "", /WHERE "id"=\$1 AND "user_id"=\$2 AND "revoked_at" IS NULL/);
+  assert.match(capture.sql ?? "", /"consents"='\{\}'::jsonb/);
+  assert.match(capture.sql ?? "", /"emergency_mode"=FALSE/);
+  assert.equal(capture.values?.[0], "22222222-2222-4222-8222-222222222222");
+  assert.equal(capture.values?.[1], ownerId);
+  assert.equal(capture.values?.[2], "a".repeat(64));
+  assert.equal(result.kind, "revoked");
+  assert.equal(result.revokedAt, revokedAt.toISOString());
+  assert.equal(capture.ended, true);
+});
+
+test("device revocation returns not_found when device is not owned by the requester", async () => {
+  let calls = 0;
+  const repo = new PostgresDeviceRepository("postgres://test", () => ({
+    connect: async () => {},
+    query: async () => { calls++; return { rows: [] }; },
+    end: async () => {},
+  }));
+  const result = await repo.revokeOwnedDevice(
+    ownerId, "22222222-2222-4222-8222-222222222222", "b".repeat(64), new Date(),
+  );
+  assert.equal(result.kind, "not_found");
+  assert.equal(calls, 2);
+});
+
+test("device revocation rejects malformed device IDs before connecting", async () => {
+  let connected = false;
+  const repo = new PostgresDeviceRepository("postgres://test", () => ({
+    connect: async () => { connected = true; },
+    query: async () => ({ rows: [] }),
+    end: async () => {},
+  }));
+  await assert.rejects(() => repo.revokeOwnedDevice(ownerId, "invalid", "c".repeat(64), new Date()), /Invalid owner or device id/);
+  assert.equal(connected, false);
+});
