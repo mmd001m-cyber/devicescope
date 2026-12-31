@@ -48,7 +48,8 @@ test("authenticated device list uses normalized PostgreSQL repository in Hyperdr
   }));
   assert.equal(response.status, 200);
   assert.equal(queriedOwner, ownerId);
-  const devices = await response.json() as Array<{ name: string }>;
+  const payload = await response.json() as { data: Array<{ name: string }> };
+  const devices = payload.data;
   assert.equal(devices.length, 1);
   assert.equal(devices[0].name, "Owner phone");
 });
