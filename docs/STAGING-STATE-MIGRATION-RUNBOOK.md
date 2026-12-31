@@ -15,9 +15,10 @@ Snapshot شامل شناسه حساب‌ها، نام کاربری، salt و ه�
 ## ۱. تهیه Snapshot در staging
 
 1. از خالی بودن دیتابیس staging مطمئن شوید.
-2. فقط در Worker staging، متغیر `ENABLE_STATE_EXPORT=true` را موقتاً فعال کنید.
-3. مطمئن شوید `ADMIN_API_TOKEN` به‌صورت Worker secret تنظیم شده است.
-4. از محیط مدیریتی امن، درخواست زیر را اجرا کنید:
+2. مطمئن شوید متغیر `ENVIRONMENT=staging` روی Worker staging تنظیم است؛ کد endpoint در محیطی غیر از staging حتی با داشتن توکن نیز export را رد می‌کند.
+3. فقط در Worker staging، متغیر `ENABLE_STATE_EXPORT=true` را موقتاً فعال کنید.
+4. مطمئن شوید `ADMIN_API_TOKEN` به‌صورت Worker secret تنظیم شده است.
+5. از محیط مدیریتی امن، درخواست زیر را اجرا کنید:
 
 ```bash
 umask 077
@@ -33,7 +34,7 @@ Endpoint:
 - بدون توکن مدیر پاسخ نمی‌دهد.
 - اگر عملیات بازیابی حساب در state باقی مانده باشد، با پاسخ 409 متوقف می‌شود تا کد بازیابی خام وارد snapshot نشود.
 - Snapshot بزرگ‌تر از ۵ MiB را رد می‌کند.
-- فقط از Worker staging استفاده شود.
+- فقط وقتی `ENVIRONMENT=staging` باشد و از Worker staging استفاده شود.
 
 بلافاصله پس از دریافت فایل، `ENABLE_STATE_EXPORT` را غیرفعال کنید. هیچ exportای از Production در این مرحله انجام ندهید.
 
