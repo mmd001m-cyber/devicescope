@@ -1,0 +1,84 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { SafeFamState } from "../src/index";
+
+const browserToken = "b".repeat(64);
+
+async function digest(value: string): Promise<string> {
+  const bytes = new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(value)));
+  return Array.from(bytes, (byte) => byte.toString(16).padStart(2, "0")).join("");
+}
+
+function fixture(envOverrides: Record<string, unknown> = {}) {
+  const ownerId = crypto.randomUUID();
+  const otherOwnerId = crypto.randomUUID();
+  const deviceId = crypto.randomUUID();
+  const store: Record<string, any> = {
+    users: {
+      owner: { id: ownerId, username: "owner", salt: "", passwordHash: "" },
+      other: { id: otherOwnerId, username: "other", salt: "", passwordHash: "" },
+    },
+    sessions: {},
+    pairCodes: {},
+    devices: {
+      [deviceId]: {
+        id: deviceId, userId: otherOwnerId, owner: "other", name: "private phone",
+        model: "test", androidVersion: "test", tokenHash: "0".repeat(64), demo: false,
+        consents: {}, records: [], seenIds: [], batches: [], syncLogs: [], lastSeenAt: Date.now(),
+      },
+    },
+    rates: {}, recoveryOperations: {}, supportTickets: {}, orders: {}, licenses: {},
+  };
+  const state = {
+    storage: {
+      get: async <T,>(_key: string): Promise<T | undefined> => structuredClone(store) as T,
+      put: async <T,>(_key: string, value: T): Promise<void> => {
+        for (const key of Object.keys(store)) delete store[key];
+        Object.assign(store, structuredClone(value));
+      },
+    },
+    blockConcurrencyWhile: async <T,>(callback: () => Promise<T>): Promise<T> => callback(),
+  };
+  const env = {
+    USER_MANAGER: {
+      fetch: async () => new Response(JSON.stringify({ data: { ok: true } }), {
+        status: 200, headers: { "content-type": "application/json" },
+      }),
+    },
+    ...envOverrides,
+  };
+  return { api: new SafeFamState(state, env as never), store, ownerId, deviceId };
+}
+
+test("browser device APIs reject requests without a valid session", async () => {
+  const { api } = fixture();
+  const response = await api.fetch(new Request("https://devicescope.test/api/v1/devices"));
+  assert.equal(response.status, 401);
+});
+
+test("device detail APIs do not disclose another account's device", async () => {
+  const { api, store, deviceId, ownerId } = fixture();
+  store.sessions[await digest(browserToken)] = { userId: ownerId, expiresAt: Date.now() + 60_000 };
+  const response = await api.fetch(new Request(`https://devicescope.test/api/v1/devices/${deviceId}/permissions`, {
+    headers: { cookie: `ds_session=${browserToken}` },
+  }));
+  assert.equal(response.status, 404);
+  const result = await response.json() as { message: string };
+  assert.equal(result.message, "Device not found");
+});
+
+test("administrative order data requires the server-side admin token", async () => {
+  const { api } = fixture({ ADMIN_API_TOKEN: "test-admin-secret" });
+  const response = await api.fetch(new Request("https://devicescope.test/api/v1/admin/orders"));
+  assert.equal(response.status, 401);
+});
+
+test("state-changing browser requests require the application request header", async () => {
+  const { api } = fixture();
+  const response = await api.fetch(new Request("https://devicescope.test/api/v1/auth/logout", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: "{}",
+  }));
+  assert.equal(response.status, 403);
+});
