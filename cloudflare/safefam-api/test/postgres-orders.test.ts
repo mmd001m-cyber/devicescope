@@ -127,3 +127,54 @@ test("payment reference cannot be submitted for another owner's order", async ()
   assert.equal(result.kind, "not_found");
   assert.equal(calls, 2);
 });
+
+test("approval locks the order and atomically issues one license with the ordered term", async () => {
+  const calls: Array<{ sql: string; values?: unknown[] }> = [];
+  const issuedAt = new Date("2026-12-30T00:00:00.000Z");
+  const repo = new PostgresOrderRepository("postgres://test", () => ({
+    connect: async () => {},
+    query: async (sql, values) => {
+      calls.push({ sql, values });
+      if (sql.includes('SELECT "id","user_id","plan_id"')) return { rows: [{
+        id: orderRow.id, user_id: ownerId, plan_id: "professional", seats: 2, term_days: 90, status: "pending_review",
+      }] };
+      return { rows: [] };
+    },
+    end: async () => {},
+  }));
+  const result = await repo.approveOrder({ orderId: orderRow.id, licenseId: "33333333-3333-4333-8333-333333333333", issuedAt });
+  assert.equal(result.kind, "approved");
+  assert.ok(calls.some((call) => /FOR UPDATE/.test(call.sql)));
+  const insert = calls.find((call) => /INSERT INTO "licenses"/.test(call.sql));
+  assert.ok(insert);
+  assert.equal((insert?.values?.[7] as Date).toISOString(), "2027-03-30T00:00:00.000Z");
+  assert.ok(calls.some((call) => call.sql === "COMMIT"));
+});
+
+test("approval retry returns the existing license instead of issuing a duplicate", async () => {
+  const repo = new PostgresOrderRepository("postgres://test", () => ({
+    connect: async () => {},
+    query: async (sql) => {
+      if (sql.includes('SELECT "id","user_id","plan_id"')) return { rows: [{
+        id: orderRow.id, user_id: ownerId, plan_id: "professional", seats: 2, term_days: 90, status: "approved",
+      }] };
+      if (sql.includes('SELECT "id" FROM "licenses"')) return { rows: [{ id: "33333333-3333-4333-8333-333333333333" }] };
+      return { rows: [] };
+    },
+    end: async () => {},
+  }));
+  const result = await repo.approveOrder({ orderId: orderRow.id, licenseId: "44444444-4444-4444-8444-444444444444", issuedAt: new Date() });
+  assert.deepEqual(result, { kind: "replayed", licenseId: "33333333-3333-4333-8333-333333333333" });
+});
+
+test("order rejection is a conditional transition from pending_review", async () => {
+  let sql = "";
+  const repo = new PostgresOrderRepository("postgres://test", () => ({
+    connect: async () => {},
+    query: async (query) => { sql = query; return { rows: [{ id: orderRow.id }] }; },
+    end: async () => {},
+  }));
+  const result = await repo.rejectOrder(orderRow.id);
+  assert.match(sql, /WHERE "id"=\$1 AND "status"='pending_review'/);
+  assert.equal(result.kind, "rejected");
+});
