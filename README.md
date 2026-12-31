@@ -1,81 +1,61 @@
-# DeviceScope — فاز ۲ (دیتابیس)
+# DeviceScope
 
-## پیش‌نیازها
+سامانه مدیریت شفاف و رضایت‌محور دستگاه‌های اندرویدی، شامل پنل وب، API لبه‌ای Cloudflare، عامل Android و زیرساخت PostgreSQL/Prisma.
 
-- Node.js 22
-- Docker همراه با Docker Compose v2
-- Bash (در ویندوز از Git Bash یا WSL استفاده کنید)
-- پورت آزاد 5432 و اتصال اینترنت
+## ساختار مخزن
 
-## روش ۱: اجرای همه تست‌ها با یک دستور
+- `web/`: پنل وب فارسی
+- `cloudflare/safefam-api/`: API و منطق دستگاه/حساب روی Cloudflare Worker و Durable Objects
+- `cloudflare/user-manager/`: سرویس مستقل مدیریت کدهای بازیابی
+- `android/`: عامل اندروید و همگام‌سازی مجاز
+- `backend/prisma/`: مدل داده و migrationهای PostgreSQL
+- `backend/src/services/`: سرویس‌های دسترسی دستگاه و سیاست رضایت
+- `docs/`: قرارداد API، نقشه معماری و گزارش وضعیت تکمیل
 
-    bash scripts/verify-phase2.sh
+## توسعه محلی
 
-خروجی در `verify-phase2.log` ذخیره می‌شود. اجرای موفق با `ALL CHECKS PASSED` تمام می‌شود.
+پیش‌نیازها: Node.js 22، Docker و Docker Compose v2.
 
-## روش ۲: GitHub Actions
+```bash
+docker compose -f deploy/docker-compose.dev.yml up -d --wait
+cd backend
+cp .env.example .env
+npm install
+npx prisma validate
+npx prisma generate
+npx prisma migrate deploy
+npm run db:seed
+npm run db:verify
+npm run typecheck
+```
 
-### بارگذاری (روی کامپیوتر)
+آزمون‌های Worker:
 
-۱. در github.com/new یک مخزن با حالت **Private** بسازید و README اضافه نکنید.
-۲. ZIP را باز کنید و داخل پوشه `devicescope` دستورهای زیر را بزنید (`USER` را عوض کنید):
+```bash
+cd cloudflare/safefam-api
+npm install
+npm test
+```
 
-    git init -b main
-    git add .
-    git commit -m "phase 2"
-    git remote add origin https://github.com/USER/devicescope.git
-    git push -u origin main
+آزمون یکپارچه فاز دیتابیس:
 
-۳. تب **Actions** ← `phase2-verify`. جدول نتایج در Summary همان اجراست.
+```bash
+bash scripts/verify-phase2.sh
+```
 
-بدون Git: فایل‌ها را با «Add file ← Upload files» بارگذاری کنید. اگر پوشه `.github` منتقل نشد، با «Add file ← Create new file» فایلی به مسیر `.github/workflows/phase2.yml` بسازید و محتوای آن را جای‌گذاری کنید.
+## معماری و وضعیت فعلی
 
-### بعد از اجرای موفق
+نقشه اجرایی و تصمیم‌های معماری در [برنامه معماری یکپارچه](docs/EXECUTION-PLAN-UNIFIED-ARCHITECTURE.md) آمده است. قرارداد API موجود در [خط مبنای API](docs/API-CLIENT-CONTRACT-BASELINE.md) ثبت شده است.
 
-Migration اولیه در مخزن موجود است. فقط `package-lock.json` را از `phase2-result` بردارید، در `backend/` قرار دهید، Commit کنید و دوباره تست بگیرید.
+**توجه:** API فعال هنوز state اصلی را در Durable Object مرکزی نگه می‌دارد. PostgreSQL/Prisma در CI و سرویس‌های بک‌اند آزمایش شده‌اند، اما اتصال Worker به PostgreSQL عملیاتی و مهاجرت داده هنوز انجام نشده است. جزئیات دقیق قابلیت‌های تکمیل‌شده و موانع باقی‌مانده در [گزارش تکمیل بخش‌های غیر از APK](docs/NON_APK_COMPLETION_STATUS.md) ثبت شده است.
 
-## رضایت و شفافیت
+## امنیت و حریم خصوصی
 
-- همه قابلیت‌های جمع‌آوری به‌طور پیش‌فرض خاموش‌اند.
-- جدول `consent_records` سابقه دادن و پس‌گرفتن رضایت را نگه می‌دارد (API آن در فاز ۳ اضافه می‌شود).
-- حذف دستگاه، همه داده‌های آن را حذف می‌کند.
+- جمع‌آوری اطلاعات فقط با رضایت روشن صاحب دستگاه و مجوزهای Android انجام می‌شود.
+- رضایت لغوشده نباید با رضایت مجدد، داده‌های قدیمی را معتبر کند.
+- هیچ قابلیت مخفیانه، keylogging، استخراج محتوای پیام خصوصی یا دور زدن کنترل‌های Android در دامنه پروژه نیست.
+- Secrets و تنظیمات Production در مخزن ذخیره نمی‌شوند.
 
-### خطاهای احتمالی
+## شاخه توسعه
 
-| خطا | راه‌حل |
-|---|---|
-| Workflow دیده نمی‌شود | مسیر باید دقیقاً `.github/workflows/phase2.yml` در ریشه مخزن باشد |
-| `private` ناموفق | مخزن را Private کنید |
-| `refusing to allow ... workflow` هنگام Push | توکن به دسترسی `workflow` نیاز دارد |
-| `ETARGET` در نصب | نسخه پکیج در npm پیدا نشده است؛ لاگ را بفرستید |
-| `E429` یا خطای دریافت Image | خطای موقت شبکه؛ Re-run کنید |
-| خطای Type یا Migration | لاگ همان مرحله را بفرستید |
-| Actions اجرا نمی‌شود | فعال بودن Actions و سقف دقیقه‌های رایگان حساب را بررسی کنید |
-
-## روش ۳: اجرای دستی
-
-    docker compose -f deploy/docker-compose.dev.yml up -d --wait
-    cd backend
-    cp .env.example .env
-    npm install
-    npm run db:migrate
-    npm run db:seed
-    npm run db:verify
-    npm run typecheck
-
-Migration اولیه همراه پروژه است.
-
-## بعد از اولین اجرای موفق
-
-فایل `backend/package-lock.json` را Commit کنید.
-
-## توقف و پاک‌سازی
-
-    docker compose -f deploy/docker-compose.dev.yml down      # توقف
-    docker compose -f deploy/docker-compose.dev.yml down -v   # حذف کامل داده‌های آزمایشی
-
-## نکته‌ها
-
-- رمز دیتابیس در این فایل‌ها فقط برای توسعه محلی است.
-- حساب آزمایشی `demo@devicescope.test` امکان ورود ندارد.
-- اگر پورت 5432 اشغال است، پورت سمت میزبان را در فایل Compose و در `.env` تغییر دهید.
+کارهای فعلی روی شاخه `work/devicescope-unified-backend-redesign` انجام می‌شوند. تا زمان تأیید صریح مالک پروژه، Merge به `main`، Deploy، تغییر Secrets و مهاجرت داده‌های عملیاتی انجام نمی‌شود.
