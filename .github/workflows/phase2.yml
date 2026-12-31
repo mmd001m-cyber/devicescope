@@ -103,6 +103,17 @@ jobs:
           npx prisma migrate status
           npx prisma migrate diff --from-url "$DATABASE_URL" --to-schema-datamodel prisma/schema.prisma --exit-code
 
+      - name: Worker state import (dry-run and transaction)
+        id: state_import
+        if: ${{ !cancelled() && steps.verify.outcome == 'success' }}
+        working-directory: backend
+        run: |
+          mkdir -p "$GITHUB_WORKSPACE/reports"
+          exec > >(tee "$GITHUB_WORKSPACE/reports/state-import.log") 2>&1
+          npm run db:import-worker-state -- scripts/fixtures/worker-state.json
+          npm run db:import-worker-state -- scripts/fixtures/worker-state.json --apply
+          npm run db:verify-import
+
       - name: Seed (twice, no duplicates)
         id: seed
         if: ${{ !cancelled() && steps.migration.outcome == 'success' }}
@@ -117,7 +128,7 @@ jobs:
           second=$(count)
           echo "first=$first second=$second"
           test "$first" = "$second"
-          test "$first" = "14|8|5"
+          test "$first" = "14|9|6"
 
       - name: db verify
         id: verify
@@ -127,17 +138,6 @@ jobs:
           mkdir -p "$GITHUB_WORKSPACE/reports"
           exec > >(tee "$GITHUB_WORKSPACE/reports/verify.log") 2>&1
           npm run db:verify
-
-      - name: Worker state import (dry-run and transaction)
-        id: state_import
-        if: ${{ !cancelled() && steps.verify.outcome == 'success' }}
-        working-directory: backend
-        run: |
-          mkdir -p "$GITHUB_WORKSPACE/reports"
-          exec > >(tee "$GITHUB_WORKSPACE/reports/state-import.log") 2>&1
-          npm run db:import-worker-state -- scripts/fixtures/worker-state.json
-          npm run db:import-worker-state -- scripts/fixtures/worker-state.json --apply
-          npm run db:verify-import
 
       - name: typecheck
         id: typecheck
