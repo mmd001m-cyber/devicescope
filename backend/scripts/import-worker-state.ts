@@ -116,11 +116,16 @@ async function main() {
   }
 
   await prisma.$transaction(async (tx) => {
-    const existing = await tx.user.count();
-    const devices = await tx.device.count();
-    const orders = await tx.order.count();
-    if (existing || devices || orders)
-      throw new Error('Target database is not empty; import is allowed only into a fresh staging database');
+    const existingCounts = await Promise.all([
+      tx.user.count(), tx.session.count(), tx.pairingCode.count(), tx.device.count(),
+      tx.app.count(), tx.appUsage.count(), tx.location.count(), tx.callLog.count(),
+      tx.activityEvent.count(), tx.syncLog.count(), tx.userPermission.count(),
+      tx.userSettings.count(), tx.consentRecord.count(), tx.auditLog.count(),
+      tx.order.count(), tx.licenseRecord.count(), tx.supportTicket.count(),
+      tx.recoveryOperation.count(), tx.rateLimitBucket.count(), tx.workerStateSnapshot.count(),
+    ]);
+    if (existingCounts.some((count) => count > 0))
+      throw new Error('Target database is not empty; import is allowed only into a completely fresh staging database');
 
     const now = new Date();
     const users = Object.values(snapshot.users).map((u) => {
