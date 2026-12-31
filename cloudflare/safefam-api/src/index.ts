@@ -353,6 +353,7 @@ export class SafeFamState {
         };
         if (this.env.HYPERDRIVE) {
           try {
+            await this.saveState(db);
             const persisted = await this.createOrderRepository(this.env.HYPERDRIVE.connectionString).createOrder({
               id, userId: user.id, username: user.username, planId: order.planId,
               seats: order.seats, termDays: order.termDays, createdAt: new Date(now),
