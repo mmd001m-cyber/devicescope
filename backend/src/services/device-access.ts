@@ -16,7 +16,7 @@ export class ConsentRequiredError extends Error {
   }
 }
 
-const CONSENTABLE_FEATURES = new Set(["location", "app_usage", "call_log", "emergency_location"]);
+const CONSENTABLE_FEATURES = new Set(["location", "activity", "app_usage", "call_log", "emergency_location"]);
 
 export async function listOwnedDevices(
   db: DeviceAccessClient,
@@ -110,6 +110,12 @@ export async function recordConsentDecision(
         where: { deviceId: input.deviceId },
         create: { deviceId: input.deviceId, locationEnabled: effective, updatedAt: decidedAt },
         update: { locationEnabled: effective, updatedAt: decidedAt },
+      });
+    } else if (input.feature === "activity" || input.feature === "app_usage") {
+      await tx.userSettings.upsert({
+        where: { deviceId: input.deviceId },
+        create: { deviceId: input.deviceId, activityEnabled: effective, updatedAt: decidedAt },
+        update: { activityEnabled: effective, updatedAt: decidedAt },
       });
     } else if (input.feature === "call_log") {
       await tx.userSettings.upsert({
