@@ -20,6 +20,8 @@ type StateSnapshotStoreFactory = (connectionString: string) => StateSnapshotStor
 interface DeviceRepository {
   listOwnedDevices(ownerUserId: string): Promise<unknown[]>;
   revokeOwnedDevice(ownerUserId: string, deviceId: string, replacementTokenHash: string, revokedAt: Date): Promise<{ kind: "revoked" | "replayed" | "not_found"; revokedAt?: string }>;
+  issuePairingCode(ownerUserId: string, codeHash: string, demo: boolean, expiresAt: Date): Promise<"issued" | "not_found" | "demo_used">;
+  pairDevice(input: { codeHash: string; id: string; tokenHash: string; name: string; model: string; androidVersion: string; now: Date; requireLicense: boolean }): Promise<{ kind: "paired" | "invalid_code" | "demo_used" | "license_required" | "seats_full"; owner?: string; demo?: boolean }>;
 }
 type DeviceRepositoryFactory = (connectionString: string) => DeviceRepository;
 interface LicenseRepository { listOwnedLicenses(ownerUserId: string): Promise<unknown[]> }
@@ -743,12 +745,26 @@ export class SafeFamState {
       if (request.method === "POST" && path === "devices/pairing-code") {
         const user = await this.sessionUser(request, db);
         const b = await body(request), demo = b.demo === true;
-        const account = Object.values(db.users).find(u => u.id === user.id)!;
-        if (demo && account.demoUsedAt) throw new HttpError(409, "Demo already used");
-        for (const [k, p] of Object.entries(db.pairCodes)) if (p.userId === user.id) delete db.pairCodes[k];
         const code = randomHex(6).toUpperCase(), expiresAt = Date.now() + 10 * 60 * 1000;
-        db.pairCodes[await digest(code)] = { userId: user.id, demo, expiresAt };
-        await this.saveState(db);
+        const codeHash = await digest(code);
+        if (this.env.HYPERDRIVE) {
+          let result: "issued" | "not_found" | "demo_used";
+          try {
+            result = await this.createDeviceRepository(this.env.HYPERDRIVE.connectionString)
+              .issuePairingCode(user.id, codeHash, demo, new Date(expiresAt));
+          } catch (error) {
+            console.error("Normalized PostgreSQL pairing-code issue failed", error instanceof Error ? error.message : String(error));
+            throw new PersistenceError();
+          }
+          if (result === "not_found") throw new HttpError(401, "Invalid pairing owner");
+          if (result === "demo_used") throw new HttpError(409, "Demo already used");
+        } else {
+          const account = Object.values(db.users).find(u => u.id === user.id)!;
+          if (demo && account.demoUsedAt) throw new HttpError(409, "Demo already used");
+          for (const [k, p] of Object.entries(db.pairCodes)) if (p.userId === user.id) delete db.pairCodes[k];
+          db.pairCodes[codeHash] = { userId: user.id, demo, expiresAt };
+          await this.saveState(db);
+        }
         return response({ code, expiresAt: new Date(expiresAt).toISOString() });
       }
       if (request.method === "POST" && path === "pairing") {
@@ -760,7 +776,26 @@ export class SafeFamState {
             typeof b.model !== "string" || !b.model.trim() || b.model.length > 60 ||
             typeof b.androidVersion !== "string" || !b.androidVersion.trim() || b.androidVersion.length > 20)
           throw new HttpError(400, "Invalid pairing details");
-        const key = await digest(b.code), pairing = db.pairCodes[key];
+        const key = await digest(b.code);
+        if (this.env.HYPERDRIVE) {
+          const token = randomHex(32), id = crypto.randomUUID();
+          let paired: Awaited<ReturnType<DeviceRepository["pairDevice"]>>;
+          try {
+            paired = await this.createDeviceRepository(this.env.HYPERDRIVE.connectionString).pairDevice({
+              codeHash: key, id, tokenHash: await digest(token), name: b.name.trim(), model: b.model.trim(),
+              androidVersion: b.androidVersion, now: new Date(), requireLicense: this.env.REQUIRE_LICENSE_FOR_PAIRING === "true",
+            });
+          } catch (error) {
+            console.error("Normalized PostgreSQL device pairing failed", error instanceof Error ? error.message : String(error));
+            throw new PersistenceError();
+          }
+          if (paired.kind === "invalid_code") throw new HttpError(401, "Invalid or expired code");
+          if (paired.kind === "demo_used") throw new HttpError(409, "Demo already used");
+          if (paired.kind === "license_required") throw new HttpError(402, "An active license is required before pairing a production device");
+          if (paired.kind === "seats_full") throw new HttpError(409, "All seats on this license are already occupied");
+          return response({ deviceId: id, token, demo: paired.demo === true, owner: paired.owner }, 201);
+        }
+        const pairing = db.pairCodes[key];
         if (!pairing || pairing.expiresAt <= Date.now()) throw new HttpError(401, "Invalid or expired code");
         const user = Object.values(db.users).find(u => u.id === pairing.userId);
         if (!user) throw new HttpError(401, "Invalid pairing owner");
