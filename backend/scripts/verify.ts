@@ -57,8 +57,10 @@ async function main() {
       decidedAt: sameDecisionTime,
     });
     assert.equal(granted.effective, true);
-    const first = await recordConsentedLocation(prisma, event);
-    const duplicate = await recordConsentedLocation(prisma, event);
+    await assert.rejects(recordConsentedLocation(prisma, event), ConsentRequiredError);
+    const consentedEvent = { ...event, clientEventId: randomUUID(), recordedAt: new Date(sameDecisionTime.getTime() + 1) };
+    const first = await recordConsentedLocation(prisma, consentedEvent);
+    const duplicate = await recordConsentedLocation(prisma, consentedEvent);
     assert.equal(first.created, true);
     assert.equal(duplicate.created, false);
     assert.equal(await prisma.location.count({ where: { deviceId: device.id } }), 1);
