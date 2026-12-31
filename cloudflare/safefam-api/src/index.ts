@@ -144,7 +144,7 @@ export class SafeFamState {
       if (this.env.HYPERDRIVE) {
         await new PostgresStateStore(this.env.HYPERDRIVE.connectionString).put(db);
       } else {
-        await this.saveState(db);
+        await this.state.storage.put("state", db);
       }
     } catch (error) {
       console.error("DeviceScope persistence failure", error instanceof Error ? error.message : String(error));
