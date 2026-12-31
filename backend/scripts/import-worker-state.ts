@@ -42,7 +42,7 @@ const ensureRefs = (snapshot: Snapshot) => {
   const users = new Set(userRows.map(([, u]) => u.id));
   if (users.size !== userRows.length) throw new Error('Snapshot contains duplicate account ids');
   for (const [key, user] of userRows) {
-    if (!uuid(user.id) || user.username !== key || !/^[a-z][a-z0-9_.]{3,29}$/.test(key) || typeof user.salt !== 'string' || typeof user.passwordHash !== 'string')
+    if (!uuid(user.id) || user.username !== key || !/^[a-z][a-z0-9_.]{3,29}$/.test(key) || typeof user.salt !== 'string' || typeof user.passwordHash !== 'string' || (user.passwordResetRequired !== undefined && typeof user.passwordResetRequired !== 'boolean'))
       throw new Error(`Account ${key} has an invalid identity or password record`);
   }
   const orders = new Set(Object.values(snapshot.orders ?? {}).map((o) => o.id));
@@ -129,7 +129,7 @@ async function main() {
       return {
         id: u.id, username: u.username, email: null, passwordSalt: u.salt,
         passwordHash: u.passwordHash, demoUsedAt: u.demoUsedAt ? date(u.demoUsedAt) : null,
-        passwordResetRequired: !u.salt,
+        passwordResetRequired: u.passwordResetRequired === true,
         createdAt: u.createdAt ? date(u.createdAt) : now,
       };
     });
