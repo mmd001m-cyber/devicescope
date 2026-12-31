@@ -26,6 +26,8 @@ interface OrderRepository {
   createOrder(input: { id: string; userId: string; username: string; planId: string; seats: number; termDays: number; createdAt: Date }): Promise<Record<string, unknown>>;
   setQuote(orderId: string, amountMinor: number, currency: string): Promise<{ kind: "updated" | "not_found" | "conflict"; order?: Record<string, unknown> }>;
   submitPaymentReference(ownerUserId: string, orderId: string, reference: string): Promise<{ kind: "submitted" | "replayed" | "not_found" | "conflict"; order?: Record<string, unknown> }>;
+  approveOrder(input: { orderId: string; licenseId: string; issuedAt: Date; expiresAt: Date }): Promise<{ kind: "approved" | "replayed" | "not_found" | "conflict"; licenseId?: string }>;
+  rejectOrder(orderId: string): Promise<{ kind: "rejected" | "not_found" | "conflict" }>;
 }
 type OrderRepositoryFactory = (connectionString: string) => OrderRepository;
 
@@ -537,6 +539,24 @@ export class SafeFamState {
         if (!adminAuthorized(request, this.env)) throw new HttpError(401, "Admin authentication required");
         if (!this.env.LICENSE_SIGNING_SECRET || this.env.LICENSE_SIGNING_SECRET.length < 32)
           throw new HttpError(503, "License signing secret is not configured");
+        if (this.env.HYPERDRIVE) {
+          try {
+            const id = crypto.randomUUID(), now = Date.now();
+            const result = await this.createOrderRepository(this.env.HYPERDRIVE.connectionString).approveOrder({
+              orderId: approveMatch[1], licenseId: id, issuedAt: new Date(now),
+              expiresAt: new Date(now + 365 * 24 * 60 * 60 * 1000),
+            });
+            if (result.kind === "not_found") throw new HttpError(404, "Order not found");
+            if ((result.kind !== "approved" && result.kind !== "replayed") || !result.licenseId)
+              throw new HttpError(409, "Order payment is not awaiting review");
+            const licenseCode = result.licenseId + "." + await signLicenseId(result.licenseId, this.env.LICENSE_SIGNING_SECRET);
+            return response({ approved: true, replayed: result.kind === "replayed", licenseCode });
+          } catch (error) {
+            if (error instanceof HttpError) throw error;
+            console.error("Normalized PostgreSQL order approval failed", error instanceof Error ? error.message : String(error));
+            throw new PersistenceError();
+          }
+        }
         const order = db.orders[approveMatch[1]];
         if (!order) throw new HttpError(404, "Order not found");
         if (order.status === "approved" && order.licenseId) {
@@ -559,6 +579,18 @@ export class SafeFamState {
       const rejectMatch = path.match(/^admin\/orders\/([^/]+)\/reject$/);
       if (request.method === "POST" && rejectMatch) {
         if (!adminAuthorized(request, this.env)) throw new HttpError(401, "Admin authentication required");
+        if (this.env.HYPERDRIVE) {
+          try {
+            const result = await this.createOrderRepository(this.env.HYPERDRIVE.connectionString).rejectOrder(rejectMatch[1]);
+            if (result.kind === "not_found") throw new HttpError(404, "Order not found");
+            if (result.kind !== "rejected") throw new HttpError(409, "Order is not awaiting review");
+            return response({ rejected: true });
+          } catch (error) {
+            if (error instanceof HttpError) throw error;
+            console.error("Normalized PostgreSQL order rejection failed", error instanceof Error ? error.message : String(error));
+            throw new PersistenceError();
+          }
+        }
         const order = db.orders[rejectMatch[1]];
         if (!order) throw new HttpError(404, "Order not found");
         if (order.status !== "pending_review") throw new HttpError(409, "Order is not awaiting review");
