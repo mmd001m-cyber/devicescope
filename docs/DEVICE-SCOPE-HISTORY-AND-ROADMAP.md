@@ -1258,3 +1258,22 @@ harden authentication and add consent-gated android device agent`: 1
 **نکات پیگیری:** این مجموعه تست‌ها fail-closed و عدم استفاده از DO در حالت Hyperdrive را هدف می‌گیرند؛ اما factoryهای mock و تست‌های واحد جای اتصال واقعی Hyperdrive، آزمون transaction با PostgreSQL واقعی، بازیابی backup و آزمون cutover را نمی‌گیرند. در نسخه‌ای از معماری که در این commitها مستند شده، منبع state همچنان یک JSON snapshot است و نباید با مهاجرت کامل CRUD به جداول normalized اشتباه شود.
 
 **پوشش به‌روز:** ۶۱ commit یکتا از تاریخچه ۳۴۶ commitی فعلی دارای بررسی مستقیم فایل/patch هستند؛ ۲۸۸ commit دیگر باقی مانده‌اند.
+
+
+
+## 24. ممیزی مستقیم فایل‌ها و patch — batch دوازدهم
+
+۶ commit دیگر از مسیر checksum snapshot و اتصال persistence بررسی شد:
+
+| Commit | فایل | یافته مستند از diff |
+|---|---|---|
+| `45ae0edcc4f8` | `cloudflare/safefam-api/test/postgres-state.test.ts` | mock خواندن SELECT را به بازگرداندن checksum نیز مجهز کرد تا تست adapter با قرارداد جدید خواندن state و checksum سازگار شود. |
+| `b1596c796e5c` | `backend/scripts/import-worker-state.ts` | فیلد exportedAt به نوع Snapshot افزوده شد؛ canonicalJson برای مرتب‌سازی کلیدهای object و checksum پایدار اضافه شد؛ هنگام انتقال، format و exportedAt از workerState جدا شدند و snapshot سازگاری به‌همراه SHA-256 در همان transaction درج می‌شود. |
+| `56055da5372a` | `cloudflare/safefam-api/src/postgres-state.ts` | خواندن snapshot اکنون state و checksum را می‌گیرد و checksum محاسبه‌شده از canonical JSON را مقایسه می‌کند؛ mismatch خطا می‌دهد. نوشتن نیز checksum را از canonical JSON می‌سازد، نه JSON.stringify خام. |
+| `89b6bc477193` | `cloudflare/safefam-api/src/index.ts` | مسیر fallback در saveState از فراخوانی بازگشتی saveState به نوشتن مستقیم در Durable Object تغییر کرد؛ این تغییر recursion بی‌نهایت در شاخه بدون Hyperdrive را رفع می‌کند. |
+| `6dfd9df78139` | `cloudflare/safefam-api/src/index.ts` | تعداد زیادی از مسیرهای تغییر state، از register/login/session و recovery تا pairing، sync، SOS، order/license و admin به saveState منتقل شدند تا مسیر انتخاب‌شده persistence را طی کنند. |
+| `a97174a5caa4` | `cloudflare/safefam-api/src/index.ts` | adapter PostgreSQL و انتخاب load/save بر اساس HYPERDRIVE اضافه شد؛ در صورت نبود snapshot هنگام فعال بودن Hyperdrive پاسخ 503 می‌دهد. اما شاخه fallback داخل saveState در همین patch به‌اشتباه خودش را بازگشتی صدا می‌زند؛ commit بعدی 89b6bc این recursion را اصلاح کرد. خطاهای load نیز fail-closed و با 503 پاسخ داده می‌شوند. |
+
+**نکات پیگیری:** این توالی نشان می‌دهد checksum canonical در هر دو سمت import و runtime هم‌راستا شده و خواندن snapshot در صورت mismatch fail می‌شود. همچنین یک regression واقعی در fallback ذخیره‌سازی (recursion) در patch اولیه معرفی و در commit بعدی اصلاح شده است. باید در بررسی‌های بعدی مطمئن شد تمام مسیرهای نوشتن state از adapter عبور می‌کنند و مسیر fallback و Hyperdrive هر دو با تست اجراشده پوشش دارند. وجود patch تست یا نام تست به معنی PASS شدن آن نیست؛ وضعیت runner و اجرای واقعی PostgreSQL/Hyperdrive همچنان جداگانه باید اثبات شود.
+
+**پوشش به‌روز:** ۶۷ commit یکتا از ۳۵۰ commit موجود در شاخه پیش از این به‌روزرسانی گزارش دارای بررسی مستقیم فایل/patch هستند؛ ۲۸۳ commit دیگر باقی مانده‌اند. این شمارش commit گزارش حاضر را که اکنون به شاخه افزوده می‌شود، در مخرج ۳۵۰ منظور نمی‌کند. شاخه هدف همچنان `work/devicescope-unified-backend-redesign` است و هیچ merge یا deploy انجام نشده است.
