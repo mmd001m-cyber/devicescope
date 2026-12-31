@@ -1204,3 +1204,21 @@ harden authentication and add consent-gated android device agent`: 1
 **نکات پیگیری:** در commit 50c020، lookup لایسنس normalized شده اما شمارش seatها از snapshot devices انجام می‌شود؛ این مرز دو منبع حقیقت، در commitهای transactional pairing بعدی باید با قفل و شمارش DB یکپارچه شود. تست‌های اضافه‌شده به‌تنهایی اجراشدن موفق را اثبات نمی‌کنند.
 
 **پوشش فعلی:** ۴۹ از ۳۴۵ commit؛ ۲۹۶ commit دیگر باقی مانده‌اند.
+
+
+## 21. ممیزی مستقیم فایل‌ها و patch — batch نهم
+
+۶ commit قدیمی‌تر از مسیر مهاجرت و کنترل export بررسی شد:
+
+| Commit | فایل | یافته مستند از diff |
+|---|---|---|
+| `c7e96bd04f34` | `cloudflare/safefam-api/wrangler.jsonc` | مقدار ENVIRONMENT=staging به vars اضافه شد؛ این مقدار پیش‌فرض در پیکربندی Worker است و باید در محیط‌های دیگر override/کنترل شود. |
+| `5715ff1b6f15` | `cloudflare/safefam-api/src/index.ts` و type Env | endpoint خروجی state علاوه بر ENABLE_STATE_EXPORT، مقدار ENVIRONMENT=staging را الزام می‌کند؛ در غیر staging حتی با token و flag فعال، 404 می‌دهد. |
+| `90d4337c1011` | `scripts/import-state-to-postgres.ts` | شرط خالی بودن مقصد از سه جدول user/device/order به شمارش ۲۰ جدول گسترش یافت؛ import در transaction فقط در دیتابیس کاملاً خالی ادامه می‌یابد. |
+| `7458347f8d70` | `scripts/verify-state-import.ts` | fixture تست import اکنون وجود حساب legacy_reset و حفظ passwordResetRequired=true را بررسی می‌کند. |
+| `d9fb9292099c` | `scripts/fixtures/state-import.json` | حساب legacy_reset با passwordResetRequired=true به fixture اضافه شد تا مهاجرت این وضعیت قدیمی قابل آزمون باشد. |
+| `7d4a0e2faa1f` | `scripts/import-state-to-postgres.ts` | اعتبارسنجی snapshot نوع boolean برای passwordResetRequired را می‌پذیرد؛ mapping به DB از شرط قدیمی !salt به مقدار صریح true تغییر کرد تا الزام reset از دست نرود. |
+
+**نکات پیگیری:** ENVIRONMENT در wrangler vars به‌عنوان staging پیش‌فرض تعریف شده است؛ این تنظیم به‌تنهایی تضمین نمی‌کند محیط production هرگز staging تلقی نشود، بنابراین deployment configuration و overrideهای محیطی باید مستقل بررسی شوند. import اکنون خالی بودن جداول بیشتری را بررسی می‌کند، اما صحت کامل جدول‌های شمارش‌شده باید با schema و هر جدول جدید در آینده همگام بماند. fixture حفظ passwordResetRequired را نشان می‌دهد، ولی اجرای موفق import/verify در CI جداگانه لازم است.
+
+**پوشش به‌روز:** ۵۵ commit یکتا از تاریخچه فعلی ۳۴۶ commitی دارای بررسی مستقیم فایل/patch هستند؛ ۲۹۱ commit دیگر باقی مانده‌اند. شاخه هدف همچنان `work/devicescope-unified-backend-redesign` است.
