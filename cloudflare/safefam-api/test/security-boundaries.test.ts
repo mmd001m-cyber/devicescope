@@ -82,3 +82,54 @@ test("state-changing browser requests require the application request header", a
   }));
   assert.equal(response.status, 403);
 });
+
+test("SOS test events require current consent and are idempotent", async () => {
+  const agentToken = "a".repeat(64);
+  const { api, store, deviceId } = fixture();
+  const device = store.devices[deviceId];
+  device.tokenHash = await digest(agentToken);
+  device.demoStartedAt = Date.now() - 1_000;
+  device.demoEndsAt = Date.now() + 60_000;
+  device.consents.activity = {
+    granted: true, decidedAt: Date.now() - 500, noticeVersion: "v1", source: "on_device",
+  };
+  const clientEventId = crypto.randomUUID();
+  const request = () => new Request("https://devicescope.test/api/v1/agent/sos-test", {
+    method: "POST",
+    headers: {
+      authorization: `Bearer ${agentToken}`,
+      "x-requested-with": "devicescope",
+      "content-type": "application/json",
+    },
+    body: JSON.stringify({ clientEventId }),
+  });
+  const first = await api.fetch(request());
+  assert.equal(first.status, 200);
+  const firstBody = await first.json() as { data: { duplicate: boolean } };
+  assert.equal(firstBody.data.duplicate, false);
+
+  const replay = await api.fetch(request());
+  assert.equal(replay.status, 200);
+  const replayBody = await replay.json() as { data: { duplicate: boolean } };
+  assert.equal(replayBody.data.duplicate, true);
+  assert.equal(store.devices[deviceId].records.length, 1);
+});
+
+test("SOS test events are rejected when activity consent is absent", async () => {
+  const agentToken = "c".repeat(64);
+  const { api, store, deviceId } = fixture();
+  const device = store.devices[deviceId];
+  device.tokenHash = await digest(agentToken);
+  device.demoStartedAt = Date.now() - 1_000;
+  device.demoEndsAt = Date.now() + 60_000;
+  const response = await api.fetch(new Request("https://devicescope.test/api/v1/agent/sos-test", {
+    method: "POST",
+    headers: {
+      authorization: `Bearer ${agentToken}`,
+      "x-requested-with": "devicescope",
+      "content-type": "application/json",
+    },
+    body: JSON.stringify({ clientEventId: crypto.randomUUID() }),
+  }));
+  assert.equal(response.status, 403);
+});
