@@ -153,6 +153,7 @@ async function main() {
       emergencyAcknowledgedAt: d.emergencyAcknowledgedAt ? date(d.emergencyAcknowledgedAt) : null,
       consents: d.consents ?? {}, records: Array.isArray(d.records) ? d.records : [],
       seenIds: Array.isArray(d.seenIds) ? d.seenIds : [], batches: Array.isArray(d.batches) ? d.batches : [],
+      syncHistory: Array.isArray(d.syncLogs) ? d.syncLogs : [],
     }));
     if (deviceRows.length) await tx.device.createMany({ data: deviceRows as any });
 
@@ -172,14 +173,7 @@ async function main() {
     }));
     if (tickets.length) await tx.supportTicket.createMany({ data: tickets });
 
-    const syncLogs = entries(snapshot.devices).flatMap(([deviceId, d]) =>
-      (Array.isArray(d.syncLogs) ? d.syncLogs : []).map((log: Row) => ({
-        id: randomUUID(), deviceId, batchId: uuid(log.batchId) ? log.batchId : randomUUID(),
-        status: log.status, accepted: log.accepted ?? 0, duplicates: log.duplicates ?? 0,
-        pending: log.pending ?? 0, error: log.error ?? null,
-        startedAt: date(log.startedAt, now), finishedAt: log.finishedAt ? date(log.finishedAt) : null,
-      })));
-    if (syncLogs.length) await tx.syncLog.createMany({ data: syncLogs, skipDuplicates: true });
+
 
     const consentRows = entries(snapshot.devices).flatMap(([deviceId, d]) =>
       Object.entries(object(d.consents)).map(([feature, consent]) => ({
