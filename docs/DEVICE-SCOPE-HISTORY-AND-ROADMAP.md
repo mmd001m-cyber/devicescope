@@ -1240,3 +1240,21 @@ harden authentication and add consent-gated android device agent`: 1
 **نکات پیگیری:** افزودن typecheck به workflow کیفیت gate را بهتر می‌کند، اما بدون runner تخصیص‌یافته هیچ نتیجه‌ای برای آن وجود ندارد. همچنین در این مقطع npm install به‌جای npm ci در workflow استفاده می‌شود؛ برای buildهای تکرارپذیر باید وجود و نگهداری lockfile و استفاده از نصب مبتنی بر lockfile بررسی شود. runbook صریحاً از فعال‌سازی production یا cutover بدون staging واقعی منع می‌کند.
 
 **پوشش به‌روز:** ۵۵ commit یکتا از تاریخچه ۳۴۶ commitی فعلی دارای بررسی مستقیم فایل/patch هستند؛ ۲۹۱ commit دیگر باقی مانده‌اند.
+
+
+## 23. ممیزی مستقیم فایل‌ها و patch — batch یازدهم
+
+۶ commit دیگر از مسیر PostgreSQL snapshot و fail-closed بررسی شد:
+
+| Commit | فایل | یافته مستند از diff |
+|---|---|---|
+| `16b35f8bdb3c` | `cloudflare/safefam-api/test/postgres-state-routing.test.ts` | تست ثبت حساب در حالت Hyperdrive بررسی می‌کند state در PostgreSQL ذخیره شود و Durable Object خوانده/نوشته نشود؛ تست دوم نبود snapshot را با 503 و بدون fallback به DO انتظار دارد. |
+| `e0de7fa125d7` | `cloudflare/safefam-api/src/index.ts` | StateSnapshotStore و factory تزریقی به SafeFamState اضافه شد تا مسیر PostgreSQL قابل تست deterministic باشد؛ در نبود Hyperdrive، Durable Object همچنان مسیر fallback است. |
+| `16f9ab1bfcf4` | `docs/NON_APK_COMPLETION_STATUS.md` | وضعیت آن snapshot را اصلاح کرد: Hyperdrive اختیاری و adapter snapshot موجود است، اما شناسه واقعی هنوز تنظیم نشده و API هنوز JSON snapshot می‌خواند/می‌نویسد؛ CRUD نرمال‌شده هنوز مرحله بعدی است. |
+| `4c3b42485517` | `docs/STAGING-STATE-MIGRATION-RUNBOOK.md` | دستورالعمل فعال‌سازی Hyperdrive staging به runbook اضافه شد؛ صریحاً binding واقعی حساب مالک، checksum و fail-closed را لازم می‌داند و محدودیت JSON snapshot را ثبت می‌کند. |
+| `0ce20b210ea1` | `cloudflare/safefam-api/test/postgres-state.test.ts` | تست checksum mismatch اضافه شد؛ snapshot با checksum اشتباه باید reject شود. |
+| `c579f6922a60` | `scripts/verify-state-import.ts` | پس از import، وجود ردیف worker_state_snapshots با شناسه ثابت، checksum ۶۴ کاراکتری hex و حفظ نقشه کاربران سازگاری بررسی می‌شود. |
+
+**نکات پیگیری:** این مجموعه تست‌ها fail-closed و عدم استفاده از DO در حالت Hyperdrive را هدف می‌گیرند؛ اما factoryهای mock و تست‌های واحد جای اتصال واقعی Hyperdrive، آزمون transaction با PostgreSQL واقعی، بازیابی backup و آزمون cutover را نمی‌گیرند. در نسخه‌ای از معماری که در این commitها مستند شده، منبع state همچنان یک JSON snapshot است و نباید با مهاجرت کامل CRUD به جداول normalized اشتباه شود.
+
+**پوشش به‌روز:** ۶۱ commit یکتا از تاریخچه ۳۴۶ commitی فعلی دارای بررسی مستقیم فایل/patch هستند؛ ۲۸۵ commit دیگر باقی مانده‌اند.
