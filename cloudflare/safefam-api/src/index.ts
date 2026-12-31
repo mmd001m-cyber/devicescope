@@ -20,6 +20,7 @@ interface Env extends MessagingEnv {
   LICENSE_SIGNING_SECRET?: string;
   REQUIRE_LICENSE_FOR_PAIRING?: string;
   ENABLE_STATE_EXPORT?: string;
+  ENVIRONMENT?: string;
   HYPERDRIVE?: { connectionString: string };
   STATE: {
     idFromName(name: string): unknown;
@@ -396,7 +397,8 @@ export class SafeFamState {
 
       // One-time staging export. Disabled unless an operator explicitly enables it and supplies the admin token.
       if (request.method === "GET" && path === "admin/export-state") {
-        if (this.env.ENABLE_STATE_EXPORT !== "true") throw new HttpError(404, "State export is disabled");
+        if (this.env.ENVIRONMENT !== "staging" || this.env.ENABLE_STATE_EXPORT !== "true")
+          throw new HttpError(404, "State export is available only when explicitly enabled in staging");
         if (!adminAuthorized(request, this.env)) throw new HttpError(401, "Admin authentication required");
         if (Object.keys(db.recoveryOperations ?? {}).length > 0)
           throw new HttpError(409, "Wait for account recovery operations to expire before exporting");
