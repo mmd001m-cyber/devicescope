@@ -12,10 +12,10 @@ const prisma = new PrismaClient();
 
 async function main() {
   const user = await prisma.user.create({
-    data: { email: `verify-${randomUUID()}@devicescope.test`, passwordHash: '!' },
+    data: { username: `verify_${randomUUID().replace(/-/g, '').slice(0, 16)}`, email: `verify-${randomUUID()}@devicescope.test`, passwordSalt: '', passwordHash: '!' },
   });
   const otherUser = await prisma.user.create({
-    data: { email: `verify-other-${randomUUID()}@devicescope.test`, passwordHash: '!' },
+    data: { username: `verifyother_${randomUUID().replace(/-/g, '').slice(0, 15)}`, email: `verify-other-${randomUUID()}@devicescope.test`, passwordSalt: '', passwordHash: '!' },
   });
   try {
     const device = await prisma.device.create({
