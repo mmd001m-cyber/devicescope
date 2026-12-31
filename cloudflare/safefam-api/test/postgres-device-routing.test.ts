@@ -220,7 +220,7 @@ test("pairing route creates a normalized PostgreSQL device and returns its one-t
 });
 
 test("Agent settings authenticates from normalized PostgreSQL and persists using the original token fence", async () => {
-  const bearer = "agent-bearer-token";
+  const bearer = "a".repeat(64);
   const tokenHash = await sha256(bearer);
   let queriedHash = "", persistedExpectedHash = "";
   const device = {
