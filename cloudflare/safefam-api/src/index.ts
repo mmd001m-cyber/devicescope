@@ -23,6 +23,7 @@ interface DeviceRepository {
   issuePairingCode(ownerUserId: string, codeHash: string, demo: boolean, expiresAt: Date): Promise<"issued" | "not_found" | "demo_used">;
   pairDevice(input: { codeHash: string; id: string; tokenHash: string; name: string; model: string; androidVersion: string; now: Date; requireLicense: boolean }): Promise<{ kind: "paired" | "invalid_code" | "demo_used" | "license_required" | "seats_full"; owner?: string; demo?: boolean }>;
   getActiveAgentDevice(tokenHash: string): Promise<Record<string, unknown> | undefined>;
+  getOwnedDevice(ownerUserId: string, deviceId: string): Promise<Record<string, unknown> | undefined>;
   saveAgentDevice(device: Record<string, any>): Promise<void>;
 }
 type DeviceRepositoryFactory = (connectionString: string) => DeviceRepository;
@@ -662,8 +663,8 @@ export class SafeFamState {
       const usageReportMatch = path.match(/^devices\/([^/]+)\/usage-report$/);
       if (request.method === "GET" && usageReportMatch) {
         const user = await this.sessionUser(request, db);
-        const device = db.devices[usageReportMatch[1]];
-        if (!device || device.userId !== user.id) throw new HttpError(404, "Device not found");
+        const device = await this.ownedDevice(db, user.id, usageReportMatch[1]);
+        if (!device) throw new HttpError(404, "Device not found");
         if (device.consents.activity?.granted !== true) return response({ enabled: false, apps: [], totalForegroundMs: 0, recordsCount: 0 });
         const now = Date.now();
         const from = url.searchParams.has("from") ? parseDate(url.searchParams.get("from")) : now - 7 * 24 * 60 * 60 * 1000;
@@ -688,8 +689,8 @@ export class SafeFamState {
       const emergencyReportMatch = path.match(/^devices\/([^/]+)\/emergency-report$/);
       if (request.method === "GET" && emergencyReportMatch) {
         const user = await this.sessionUser(request, db);
-        const device = db.devices[emergencyReportMatch[1]];
-        if (!device || device.userId !== user.id) throw new HttpError(404, "Device not found");
+        const device = await this.ownedDevice(db, user.id, emergencyReportMatch[1]);
+        if (!device) throw new HttpError(404, "Device not found");
         const locations = device.records.filter(r => r.feature === "location" && typeof r.latitude === "number").slice(-100);
         const events = device.records.filter(r => r.feature === "activity").slice(-100);
         const lastLocation = locations.length ? locations[locations.length - 1] : null;
@@ -698,34 +699,34 @@ export class SafeFamState {
       const emergencyMatch = path.match(/^devices\/([^/]+)\/emergency$/);
       if (request.method === "POST" && emergencyMatch) {
         const user = await this.sessionUser(request, db);
-        const device = db.devices[emergencyMatch[1]];
-        if (!device || device.userId !== user.id) throw new HttpError(404, "Device not found");
+        const device = await this.ownedDevice(db, user.id, emergencyMatch[1]);
+        if (!device) throw new HttpError(404, "Device not found");
         if (device.consents.location?.granted !== true)
           throw new HttpError(409, "Location consent must be granted on the device before emergency location can be armed");
         device.emergencyMode = true;
         device.emergencyRequestedAt = Date.now();
         device.emergencyCommandId = crypto.randomUUID();
         delete device.emergencyAcknowledgedAt;
-        await this.saveState(db);
+        await this.persistOwnedDevice(db, device);
         return response({ accepted: true, queuedForDevice: true, requestedAt: new Date(device.emergencyRequestedAt).toISOString(), deviceOnline: Date.now() - device.lastSeenAt <= 5 * 60 * 1000 });
       }
       const emergencyStopMatch = path.match(/^devices\/([^/]+)\/emergency\/stop$/);
       if (request.method === "POST" && emergencyStopMatch) {
         const user = await this.sessionUser(request, db);
-        const device = db.devices[emergencyStopMatch[1]];
-        if (!device || device.userId !== user.id) throw new HttpError(404, "Device not found");
+        const device = await this.ownedDevice(db, user.id, emergencyStopMatch[1]);
+        if (!device) throw new HttpError(404, "Device not found");
         device.emergencyMode = false;
         delete device.emergencyCommandId;
         delete device.emergencyRequestedAt;
         delete device.emergencyAcknowledgedAt;
-        await this.saveState(db);
+        await this.persistOwnedDevice(db, device);
         return response({ stopped: true, stoppedAt: new Date().toISOString(), queuedForDevice: true });
       }
       const permissionsMatch = path.match(/^devices\/([^/]+)\/permissions$/);
       if (request.method === "GET" && permissionsMatch) {
         const user = await this.sessionUser(request, db);
-        const device = db.devices[permissionsMatch[1]];
-        if (!device || device.userId !== user.id) throw new HttpError(404, "Device not found");
+        const device = await this.ownedDevice(db, user.id, permissionsMatch[1]);
+        if (!device) throw new HttpError(404, "Device not found");
         const permissions = ["location", "activity"].map(feature => ({
           feature, granted: device.consents[feature]?.granted === true,
           decidedAt: device.consents[feature]?.decidedAt ? new Date(device.consents[feature].decidedAt).toISOString() : null,
@@ -736,8 +737,8 @@ export class SafeFamState {
       const syncStatusMatch = path.match(/^devices\/([^/]+)\/sync-status$/);
       if (request.method === "GET" && syncStatusMatch) {
         const user = await this.sessionUser(request, db);
-        const device = db.devices[syncStatusMatch[1]];
-        if (!device || device.userId !== user.id) throw new HttpError(404, "Device not found");
+        const device = await this.ownedDevice(db, user.id, syncStatusMatch[1]);
+        if (!device) throw new HttpError(404, "Device not found");
         const recent = (device.syncLogs ?? []).slice(-20).reverse().map(log => ({
           startedAt: new Date(log.startedAt).toISOString(), status: log.status,
           accepted: log.accepted, rejected: log.rejected
@@ -1008,6 +1009,31 @@ export class SafeFamState {
       if (e instanceof PersistenceError) return errorResponse(503, "Persistent state unavailable");
       console.error("SafeFam API internal error", e instanceof Error ? { name: e.name, message: e.message } : String(e));
       return errorResponse(500, "Internal server error");
+    }
+  }
+  private async ownedDevice(db: Store, ownerUserId: string, deviceId: string): Promise<DeviceRecord | undefined> {
+    if (this.env.HYPERDRIVE) {
+      try {
+        return await this.createDeviceRepository(this.env.HYPERDRIVE.connectionString)
+          .getOwnedDevice(ownerUserId, deviceId) as unknown as DeviceRecord | undefined;
+      } catch (error) {
+        console.error("Normalized PostgreSQL owner device lookup failed", error instanceof Error ? error.message : String(error));
+        throw new PersistenceError();
+      }
+    }
+    const device = db.devices[deviceId];
+    return device?.userId === ownerUserId ? device : undefined;
+  }
+  private async persistOwnedDevice(db: Store, device: DeviceRecord): Promise<void> {
+    if (this.env.HYPERDRIVE) {
+      try { await this.createDeviceRepository(this.env.HYPERDRIVE.connectionString).saveAgentDevice(device); }
+      catch (error) {
+        console.error("Normalized PostgreSQL owner device update failed", error instanceof Error ? error.message : String(error));
+        throw new PersistenceError();
+      }
+    } else {
+      db.devices[device.id] = device;
+      await this.saveState(db);
     }
   }
   private async sessionUser(request: Request, db: Store): Promise<User> {
