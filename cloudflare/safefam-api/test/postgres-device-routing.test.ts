@@ -2,7 +2,11 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { SafeFamState } from "../src/index";
 
-async function sha256(value: string) {
+
+function emptySnapshot() {
+  return { users: {}, sessions: {}, pairCodes: {}, devices: {}, rates: {}, recoveryOperations: {}, supportTickets: {}, orders: {}, licenses: {} };
+}
+\nasync function sha256(value: string) {
   const bytes = new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(value)));
   return Array.from(bytes, (byte) => byte.toString(16).padStart(2, "0")).join("");
 }
@@ -189,7 +193,7 @@ test("pairing route creates a normalized PostgreSQL device and returns its one-t
     HYPERDRIVE: { connectionString: "postgres://hyperdrive.test" },
     REQUIRE_LICENSE_FOR_PAIRING: "true",
     USER_MANAGER: { fetch: async () => new Response("{}") },
-  } as never, undefined, () => ({
+  } as never, () => ({ get: async <T,>() => emptySnapshot() as T, put: async () => {} }), () => ({
     listOwnedDevices: async () => [],
     revokeOwnedDevice: async () => ({ kind: "not_found" as const }),
     issuePairingCode: async () => "issued" as const,
@@ -231,7 +235,7 @@ test("Agent settings authenticates from normalized PostgreSQL and persists using
   const api = new SafeFamState(durable as never, {
     HYPERDRIVE: { connectionString: "postgres://hyperdrive.test" },
     USER_MANAGER: { fetch: async () => new Response("{}") },
-  } as never, undefined, () => ({
+  } as never, () => ({ get: async <T,>() => emptySnapshot() as T, put: async () => {} }), () => ({
     listOwnedDevices: async () => [],
     revokeOwnedDevice: async () => ({ kind: "not_found" as const }),
     issuePairingCode: async () => "issued" as const,
