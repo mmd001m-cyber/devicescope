@@ -205,3 +205,43 @@ test("agent state update persists consent, telemetry and sync history as normali
   assert.equal(values?.[15], JSON.stringify([{ status: "accepted", accepted: 1, rejected: 0, startedAt: 1, finishedAt: 2 }]));
   assert.equal(values?.[16], "b".repeat(64));
 });
+
+
+test("owner lookup returns a revoked device state without widening ownership scope", async () => {
+  let sql = "", values: unknown[] | undefined;
+  const repo = new PostgresDeviceRepository("postgres://test", () => ({
+    connect: async () => {},
+    query: async (query, params) => {
+      sql = query; values = params;
+      return { rows: [{
+        id: "22222222-2222-4222-8222-222222222222", user_id: ownerId, owner: "owner", name: "Phone",
+        model: "Model X", android_version: "14", token_hash: "c".repeat(64), demo: false, license_id: null,
+        demo_started_at: null, demo_ends_at: null, last_seen_at: null, last_sync_at: null,
+        revoked_at: new Date("2026-12-31T12:00:00.000Z"), emergency_mode: false,
+        emergency_requested_at: null, emergency_command_id: null, emergency_acknowledged_at: null,
+        consents: {}, records: [], seen_ids: [], batches: [], sync_history: [],
+      }] };
+    },
+    end: async () => {},
+  }));
+  const device = await repo.getOwnedDevice(ownerId, "22222222-2222-4222-8222-222222222222");
+  assert.match(sql, /WHERE "id"=\$1 AND "user_id"=\$2/);
+  assert.equal(values?.[0], "22222222-2222-4222-8222-222222222222");
+  assert.equal(values?.[1], ownerId);
+  assert.equal(device?.revokedAt, new Date("2026-12-31T12:00:00.000Z").getTime());
+});
+
+test("agent state update is fenced by the originally authenticated token hash", async () => {
+  let sql = "", values: unknown[] | undefined;
+  const repo = new PostgresDeviceRepository("postgres://test", () => ({
+    connect: async () => {},
+    query: async (query, params) => { sql = query; values = params; return { rows: [] }; },
+    end: async () => {},
+  }));
+  await assert.rejects(() => repo.saveAgentDevice({
+    id: "22222222-2222-4222-8222-222222222222", tokenHash: "d".repeat(64), lastSeenAt: Date.now(),
+  }, "b".repeat(64)), /disappeared during update/);
+  assert.match(sql, /AND "token_hash"=\$17 AND "revoked_at" IS NULL/);
+  assert.equal(values?.[1], "d".repeat(64));
+  assert.equal(values?.[16], "b".repeat(64));
+});
