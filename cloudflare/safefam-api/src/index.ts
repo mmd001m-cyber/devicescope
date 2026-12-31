@@ -2,6 +2,7 @@ import { notifySupportChannels, type MessagingEnv } from "./integrations";
 import { PostgresStateStore } from "./postgres-state";
 import { PostgresDeviceRepository } from "./postgres-devices";
 import { PostgresLicenseRepository } from "./postgres-licenses";
+import { PostgresOrderRepository } from "./postgres-orders";
 
 interface DurableStorage {
   get<T>(key: string): Promise<T | undefined>;
@@ -20,6 +21,8 @@ interface DeviceRepository { listOwnedDevices(ownerUserId: string): Promise<unkn
 type DeviceRepositoryFactory = (connectionString: string) => DeviceRepository;
 interface LicenseRepository { listOwnedLicenses(ownerUserId: string): Promise<unknown[]> }
 type LicenseRepositoryFactory = (connectionString: string) => LicenseRepository;
+interface OrderRepository { listOwnedOrders(ownerUserId: string): Promise<unknown[]> }
+type OrderRepositoryFactory = (connectionString: string) => OrderRepository;
 
 interface Env extends MessagingEnv {
   ADMIN_API_TOKEN?: string;
@@ -148,6 +151,7 @@ export class SafeFamState {
     private createPostgresStore: StateSnapshotStoreFactory = (connectionString) => new PostgresStateStore(connectionString),
     private createDeviceRepository: DeviceRepositoryFactory = (connectionString) => new PostgresDeviceRepository(connectionString),
     private createLicenseRepository: LicenseRepositoryFactory = (connectionString) => new PostgresLicenseRepository(connectionString),
+    private createOrderRepository: OrderRepositoryFactory = (connectionString) => new PostgresOrderRepository(connectionString),
   ) {}
   fetch(request: Request): Promise<Response> {
     return this.state.blockConcurrencyWhile(() => this.handle(request));
@@ -345,6 +349,16 @@ export class SafeFamState {
       }
       if (request.method === "GET" && path === "orders") {
         const user = await this.sessionUser(request, db);
+        if (this.env.HYPERDRIVE) {
+          try {
+            const orders = await this.createOrderRepository(this.env.HYPERDRIVE.connectionString)
+              .listOwnedOrders(user.id);
+            return response(orders);
+          } catch (error) {
+            console.error("Normalized PostgreSQL order query failed", error instanceof Error ? error.message : String(error));
+            throw new PersistenceError();
+          }
+        }
         return response(Object.values(db.orders).filter(o => o.userId === user.id).sort((a, b) => b.createdAt - a.createdAt));
       }
       const paymentMatch = path.match(/^orders\/([^/]+)\/payment$/);
