@@ -7,6 +7,15 @@
       "username": "ci_import",
       "salt": "Y2ktc2FsdA==",
       "passwordHash": "Y2ktcGFzc3dvcmQtaGFzaA==",
+      "passwordResetRequired": false,
+      "createdAt": "2026-12-31T15:00:00.000Z"
+    },
+    "legacy_reset": {
+      "id": "99999999-9999-4999-8999-999999999999",
+      "username": "legacy_reset",
+      "salt": "bGVnYWN5LXNhbHQ=",
+      "passwordHash": "bGVnYWN5LWhhc2g=",
+      "passwordResetRequired": true,
       "createdAt": "2026-12-31T15:00:00.000Z"
     }
   },
