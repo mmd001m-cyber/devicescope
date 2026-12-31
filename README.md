@@ -46,6 +46,17 @@ bash scripts/verify-phase2.sh
 
 ### واردسازی امن state فعلی Worker به PostgreSQL آزمایشی
 
+ابتدا فقط در محیط staging، متغیر `ENABLE_STATE_EXPORT=true` را موقتاً فعال کنید و `ADMIN_API_TOKEN` را به‌عنوان Worker secret تنظیم داشته باشید. سپس از یک محیط امن درخواست زیر را بزنید (توکن را در مرورگر یا مخزن قرار ندهید):
+
+```bash
+curl --fail --silent --show-error \
+  -H "x-admin-token: $ADMIN_API_TOKEN" \
+  "$DEVICESCOPE_API/api/v1/admin/export-state" \
+  -o devicescope.worker-state.json
+```
+
+بعد از دریافت و بررسی فایل، فوراً export را با غیرفعال کردن متغیر `ENABLE_STATE_EXPORT` ببندید. endpoint فقط با هر دو شرط فعال‌سازی و توکن مدیر کار می‌کند، عملیات بازیابی حسابِ در حال نگهداری را رد می‌کند و snapshot بزرگ‌تر از ۵ MiB را نمی‌پذیرد.
+
 پس از تهیه snapshot امن از Durable Object و اطمینان از خالی بودن دیتابیس staging:
 
 ```bash
