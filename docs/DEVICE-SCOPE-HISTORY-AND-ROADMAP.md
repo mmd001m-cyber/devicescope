@@ -1039,7 +1039,7 @@ harden authentication and add consent-gated android device agent`: 1
 
 ### 11.3 حدود ممیزی فایل‌ها و patch
 
-برای تمام 341 commit، SHA، تاریخ و subject از تاریخچه GitHub استخراج شده است. در این دور، metadata فایل‌های تغییرکرده و patch به‌صورت جداگانه برای تک‌تک commitها واکشی نشده؛ بنابراین جدول بالا تاریخچه commit کامل است، اما هنوز گزارش per-file/per-patch برای هر commit نیست. تغییرات کلیدی انتهای تاریخچه در بخش‌های قبلی این سند توضیح داده شده‌اند و برای diff دقیق هر commit، لینک commit در جدول قابل استفاده است.
+برای تمام 342 commit، SHA، تاریخ و subject از تاریخچه GitHub استخراج شده است. در این دور، metadata فایل‌های تغییرکرده و patch به‌صورت جداگانه برای تک‌تک commitها واکشی نشده؛ بنابراین جدول بالا تاریخچه commit کامل است، اما هنوز گزارش per-file/per-patch برای هر commit نیست. تغییرات کلیدی انتهای تاریخچه در بخش‌های قبلی این سند توضیح داده شده‌اند و برای diff دقیق هر commit، لینک commit در جدول قابل استفاده است.
 
 ### 11.4 مرز شاخه‌ها و وضعیت انتشار
 
@@ -1073,7 +1073,7 @@ harden authentication and add consent-gated android device agent`: 1
 | `36816289d4fc` | همان گزارش وضعیت | ثبت نبود lockfile و محدودیت تولید معتبر آن |
 | `c58927312849` | همان گزارش وضعیت | مستندسازی تشخیص runner و مرزهای باقی‌مانده persistence |
 
-**محدودیت پوشش:** تاریخچه شاخه کاری در آخرین واکشی ۳۴۱ commit دارد؛ جزئیات فایل/patch برای ۳۱ commit واکشی و بررسی شده و ۳۱۰ commit دیگر هنوز در این ممیزی مستقیم بررسی نشده‌اند. خلاصه patch به داده برگشتی GitHub محدود است؛ هرجا patch ارائه نشده باشد، درباره محتوای دقیق آن commit ادعایی نمی‌شود.
+**محدودیت پوشش:** تاریخچه شاخه کاری در آخرین واکشی ۳۴۲ commit دارد؛ جزئیات فایل/patch برای ۳۷ commit واکشی و بررسی شده و ۳۰۵ commit دیگر هنوز در این ممیزی مستقیم بررسی نشده‌اند. خلاصه patch به داده برگشتی GitHub محدود است؛ هرجا patch ارائه نشده باشد، درباره محتوای دقیق آن commit ادعایی نمی‌شود.
 
 ### بررسی لاگ‌های دو اجرای CI اخیر
 
@@ -1150,3 +1150,21 @@ harden authentication and add consent-gated android device agent`: 1
 **نکات پیگیری:** commit 0b9c683 دارای recursion در fallback است؛ این موضوع با c0f8e1a0 اصلاح شد و در batch قبلی ثبت شده است. پیاده‌سازی saveAgentDevice در این مرحله update را فقط بر اساس device id انجام می‌داد؛ بعداً شرط token hash و revoked_at به آن اضافه شد. این توالی مهم است و باید در گزارش نهایی به‌عنوان hardening بعدی، نه ویژگی نسخه اولیه، فهمیده شود.
 
 **پوشش فعلی:** ۳۱ از ۳۴۱ commit؛ ۳۱۰ commit دیگر باقی مانده‌اند.
+
+
+## 18. ممیزی مستقیم فایل‌ها و patch — batch ششم
+
+۶ commit دیگر بررسی شد:
+
+| Commit | فایل | یافته مستند از diff |
+|---|---|---|
+| `1c0de7f48753` | `cloudflare/safefam-api/test/postgres-device-routing.test.ts` | تست‌های transaction pairing اضافه شدند: قفل owner، حذف کدهای قبلی، درج کد جدید و COMMIT؛ تست دوم ترتیب قفل pairing code/owner/license، شمارش seat و درج device را بررسی می‌کند. در mock اولیه یک syntax issue در این commit دیده می‌شود که در commit بعدی اصلاح شد. |
+| `a68bee1c73b0` | `cloudflare/safefam-api/src/index.ts` | interface متدهای issuePairingCode و pairDevice اضافه شد؛ مسیر صدور pairing code و مصرف آن در Hyperdrive به repository منتقل شد و مسیر fallback snapshot حفظ شد؛ transaction و seat/licensing logic به repository واگذار شد. |
+| `00e0b588a417` | `cloudflare/safefam-api/src/index.ts` | متدهای transactional pairing به PostgresDeviceRepository اضافه شدند؛ عملیات صدور کد و pairing در transaction اجرا و با lock/consume/insert و commit مدیریت می‌شوند. |
+| `0e2e62c70aa2` | `docs/ENGINEERING-EXECUTION-STATUS-2026-12-31.md` | سند وضعیت مهندسی و blockerهای Hyperdrive consistency را ایجاد/ثبت کرد؛ این یک تغییر مستنداتی است و شواهد اجرای تست محسوب نمی‌شود. |
+| `83dd09b59a85` | `docs/ENGINEERING-EXECUTION-STATUS-2026-12-31.md` | roadmap اجرایی مرحله‌ای و معیارهای پذیرش برای CI، device lifecycle، auth/session، telemetry، staging، security، web، Android و release ثبت شد؛ تأکید سند بر عدم Production deploy بدون تأیید مالک است. |
+| `9ee7cc5474ca` | `docs/DEVICE-SCOPE-MASTER-ROADMAP.md` | نقشه‌راه جامع DeviceScope با فازبندی و معیارهای پذیرش اضافه شد؛ سند roadmap است، نه مدرک تکمیل یا اجرای تست‌ها. |
+
+**نکات پیگیری:** transaction pairing در این مقطع از مسیر Hyperdrive استفاده می‌کند و fallback قدیمی هنوز وجود دارد؛ consistency بین دو مسیر باید جداگانه تست شود. تست‌های pairing در source ثبت شده‌اند، اما به علت مانع runner، اجرای موفق آن‌ها اثبات نشده است. همچنین mock syntax در commit تست اولیه در commit بعدی اصلاح شده است.
+
+**پوشش فعلی:** ۳۷ از ۳۴۲ commit؛ ۳۰۵ commit دیگر باقی مانده‌اند.
