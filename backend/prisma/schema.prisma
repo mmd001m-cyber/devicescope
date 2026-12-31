@@ -13,6 +13,7 @@ model User {
   email              String?              @unique
   passwordSalt       String               @map("password_salt")
   passwordHash       String               @map("password_hash")
+  passwordResetRequired Boolean           @default(false) @map("password_reset_required")
   demoUsedAt         DateTime?            @map("demo_used_at") @db.Timestamptz(3)
   createdAt          DateTime             @default(now()) @map("created_at") @db.Timestamptz(3)
   sessions           Session[]
@@ -76,6 +77,7 @@ model Device {
   seenIds                  Json             @default("[]") @map("seen_ids")
   batches                  Json             @default("[]")
   user                     User             @relation(fields: [userId], references: [id], onDelete: Cascade)
+  license                  LicenseRecord?   @relation(fields: [licenseId], references: [id], onDelete: SetNull)
   apps                     App[]
   usage                    AppUsage[]
   locations                Location[]
@@ -258,6 +260,7 @@ model LicenseRecord {
   user              User      @relation("LicenseOwner", fields: [userId], references: [id], onDelete: Cascade)
   redeemedBy        User?     @relation("LicenseRedeemer", fields: [redeemedByUserId], references: [id], onDelete: SetNull)
   order             Order     @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  devices           Device[]
   @@index([userId, expiresAt])
   @@index([redeemedByUserId])
   @@map("licenses")
@@ -298,7 +301,7 @@ model RateLimitBucket {
   key       String   @id
   userId    String?  @map("user_id") @db.Uuid
   timestamps Json
-  updatedAt DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
+  updatedAt DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
   user      User?    @relation(fields: [userId], references: [id], onDelete: Cascade)
   @@index([updatedAt])
   @@map("rate_limit_buckets")
