@@ -45,8 +45,9 @@ export class PostgresOrderRepository {
       connected = true;
       const result = await client.query(
         'SELECT "id", "user_id", "username", "plan_id", "seats", "term_days", "amount_minor", "currency", ' +
-        '"status", "payment_reference", "created_at", "updated_at", "license_id" ' +
-        'FROM "orders" WHERE "user_id" = $1 ORDER BY "created_at" DESC',
+        '"status", "payment_reference", "created_at", "updated_at", "licenses"."id" AS "license_id" ' +
+        'FROM "orders" LEFT JOIN "licenses" ON "licenses"."order_id" = "orders"."id" ' +
+        'WHERE "orders"."user_id" = $1 ORDER BY "orders"."created_at" DESC',
         [ownerUserId],
       );
       return result.rows.map((row) => ({
