@@ -1039,7 +1039,7 @@ harden authentication and add consent-gated android device agent`: 1
 
 ### 11.3 حدود ممیزی فایل‌ها و patch
 
-برای تمام 339 commit، SHA، تاریخ و subject از تاریخچه GitHub استخراج شده است. در این دور، metadata فایل‌های تغییرکرده و patch به‌صورت جداگانه برای تک‌تک commitها واکشی نشده؛ بنابراین جدول بالا تاریخچه commit کامل است، اما هنوز گزارش per-file/per-patch برای هر commit نیست. تغییرات کلیدی انتهای تاریخچه در بخش‌های قبلی این سند توضیح داده شده‌اند و برای diff دقیق هر commit، لینک commit در جدول قابل استفاده است.
+برای تمام 340 commit، SHA، تاریخ و subject از تاریخچه GitHub استخراج شده است. در این دور، metadata فایل‌های تغییرکرده و patch به‌صورت جداگانه برای تک‌تک commitها واکشی نشده؛ بنابراین جدول بالا تاریخچه commit کامل است، اما هنوز گزارش per-file/per-patch برای هر commit نیست. تغییرات کلیدی انتهای تاریخچه در بخش‌های قبلی این سند توضیح داده شده‌اند و برای diff دقیق هر commit، لینک commit در جدول قابل استفاده است.
 
 ### 11.4 مرز شاخه‌ها و وضعیت انتشار
 
@@ -1073,7 +1073,7 @@ harden authentication and add consent-gated android device agent`: 1
 | `36816289d4fc` | همان گزارش وضعیت | ثبت نبود lockfile و محدودیت تولید معتبر آن |
 | `c58927312849` | همان گزارش وضعیت | مستندسازی تشخیص runner و مرزهای باقی‌مانده persistence |
 
-**محدودیت پوشش:** تاریخچه شاخه کاری در آخرین واکشی ۳۳۹ commit دارد؛ جزئیات فایل/patch برای ۱۹ commit واکشی و بررسی شده و ۳۲۰ commit دیگر هنوز در این ممیزی مستقیم بررسی نشده‌اند. خلاصه patch به داده برگشتی GitHub محدود است؛ هرجا patch ارائه نشده باشد، درباره محتوای دقیق آن commit ادعایی نمی‌شود.
+**محدودیت پوشش:** تاریخچه شاخه کاری در آخرین واکشی ۳۴۰ commit دارد؛ جزئیات فایل/patch برای ۲۵ commit واکشی و بررسی شده و ۳۱۵ commit دیگر هنوز در این ممیزی مستقیم بررسی نشده‌اند. خلاصه patch به داده برگشتی GitHub محدود است؛ هرجا patch ارائه نشده باشد، درباره محتوای دقیق آن commit ادعایی نمی‌شود.
 
 ### بررسی لاگ‌های دو اجرای CI اخیر
 
@@ -1114,3 +1114,21 @@ harden authentication and add consent-gated android device agent`: 1
 **نکته امنیتی/صحت:** منطق token fence در source و تست‌های متناظر قابل مشاهده است؛ اما اثبات رفتار race در PostgreSQL واقعی به اجرای integration test هم‌زمان نیاز دارد. تست‌های موجود و assertions، به‌تنهایی نتیجه اجرایی PASS محسوب نمی‌شوند.
 
 **پوشش فعلی:** ۱۹ از ۳۳۹ commit؛ ۳۲۰ commit دیگر هنوز بررسی مستقیم فایل/patch نشده‌اند. شاخه هدف همان `work/devicescope-unified-backend-redesign` است.
+
+
+## 16. ممیزی مستقیم فایل‌ها و patch — batch چهارم
+
+۶ commit دیگر بررسی شد:
+
+| Commit | فایل | یافته مستند از diff |
+|---|---|---|
+| `e12d5dbe0a52` | `cloudflare/safefam-api/src/index.ts` | getOwnedDevice از مسیر غیرمستقیم getActiveAgentDevice به SELECT کامل رکورد دستگاه تغییر کرد و فیلدهای revoked/consent/records و وضعیت emergency را map می‌کند؛ saveAgentDevice اکنون UPDATE را به id + token_hash مورد انتظار + revoked_at IS NULL محدود می‌کند. |
+| `c0f8e1a0eae6` | همان فایل | در مسیر fallback غیر-Hyperdrive، persistDevice به‌جای فراخوانی بازگشتی خودش، this.saveState(db) را صدا می‌زند؛ اصلاح recursion. |
+| `9b9ba8f2e873` | `docs/ENGINEERING-EXECUTION-STATUS-2026-12-31.md` | وضعیت مستند اصلاح شد: مسیرهای owner-facing device permissions، emergency start/stop/report، usage report و sync-status از snapshot به normalized device repository منتقل شده‌اند؛ session/account و سایر application state هنوز snapshot-backed هستند. |
+| `cc39d8b2e619` | `cloudflare/safefam-api/src/index.ts` | castهای saveAgentDevice در دو مسیر از DeviceRecord به Record<string, any> تغییر کردند؛ این تغییر نوع‌دهی است و به‌تنهایی اعتبار runtime را تضمین نمی‌کند. |
+| `cf8649f98bd4` | همان فایل | مسیرهای usage report، emergency report، emergency start/stop، permissions و sync-status به ownedDevice منتقل شدند؛ نوشتن emergency start/stop از saveState به persistOwnedDevice تغییر کرد؛ helper ownedDevice و persistOwnedDevice برای Hyperdrive و fallback اضافه شدند. |
+| `e773e4afa585` | `cloudflare/safefam-api/src/index.ts` | نسخه اولیه getOwnedDevice اضافه شد که ابتدا device id و owner id را validate می‌کند، token_hash را با هر دو شرط owner scope می‌خواند و سپس از getActiveAgentDevice استفاده می‌کند. commit بعدی این lookup را برای پشتیبانی از revoked device به SELECT کامل ارتقا داد. |
+
+**نکات پیگیری:** مسیر getOwnedDevice در commit اولیه هنوز به active-agent lookup وابسته بود؛ اصلاح بعدی e12d5d آن را به خواندن مستقیم رکورد تغییر داد. مسیر persistOwnedDevice در Hyperdrive از saveAgentDevice استفاده می‌کند؛ باید بررسی شود عملیات owner emergency stop برای دستگاه revoked با قید revoked_at IS NULL سازگار است یا خیر. همچنین fallback snapshot و مسیر normalized باید در integration test با سناریوهای revoked و concurrent write پوشش داده شوند.
+
+**پوشش فعلی:** ۲۵ از ۳۴۰ commit؛ ۳۱۵ commit دیگر باقی مانده‌اند. هیچ merge یا Production deploy انجام نشده است.
