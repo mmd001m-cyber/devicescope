@@ -43,6 +43,14 @@ jobs:
           node --check web/app.js
           if git ls-files | grep -E '(^|/)\.env$'; then echo '.env must not be committed'; exit 1; fi
 
+      - name: Worker consent regression
+        id: worker
+        if: ${{ !cancelled() }}
+        working-directory: cloudflare/safefam-api
+        run: |
+          npm install --no-audit --no-fund
+          npm test
+
       - name: Compose config
         id: compose_config
         if: ${{ !cancelled() }}
@@ -136,7 +144,7 @@ jobs:
         run: |
           node -e '
             const s = JSON.parse(process.env.STEPS_JSON);
-            const ids = ["private","config","compose_config","compose_up","postgres","install","prisma","migration","seed","verify","typecheck"];
+            const ids = ["private","config","worker","compose_config","compose_up","postgres","install","prisma","migration","seed","verify","typecheck"];
             const ok = ids.every(i => s[i]?.outcome === "success");
             const rows = ids.map(i => `| ${i} | ${s[i]?.outcome ?? "not run"} |`);
             const fs = require("fs");
