@@ -210,4 +210,32 @@ export class PostgresOrderRepository {
     } finally { if (connected) await client.end(); }
   }
 
+  async listAllOrders(): Promise<Record<string, unknown>[]> {
+    const client = this.createClient(this.connectionString);
+    let connected = false;
+    try {
+      await client.connect(); connected = true;
+      const result = await client.query(
+        'SELECT "orders"."id","orders"."user_id","orders"."username","orders"."plan_id","orders"."seats","orders"."term_days","orders"."amount_minor","orders"."currency","orders"."status","orders"."payment_reference","orders"."created_at","orders"."updated_at","licenses"."id" AS "license_id" FROM "orders" LEFT JOIN "licenses" ON "licenses"."order_id"="orders"."id" ORDER BY "orders"."created_at" DESC',
+      );
+      return result.rows.map((row) => this.mapOrder(row));
+    } finally { if (connected) await client.end(); }
+  }
+
+  async findActiveRedeemedLicense(ownerUserId: string, now: Date): Promise<{ id: string; seats: number } | undefined> {
+    if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(ownerUserId)) {
+      throw new Error("Invalid owner id");
+    }
+    const client = this.createClient(this.connectionString);
+    let connected = false;
+    try {
+      await client.connect(); connected = true;
+      const result = await client.query(
+        'SELECT "id","seats" FROM "licenses" WHERE "user_id"=$1 AND "redeemed_by_user_id"=$1 AND "expires_at">$2 ORDER BY "expires_at" DESC LIMIT 1',
+        [ownerUserId, now],
+      );
+      return result.rows[0] ? { id: String(result.rows[0].id), seats: Number(result.rows[0].seats) } : undefined;
+    } finally { if (connected) await client.end(); }
+  }
+
 }
