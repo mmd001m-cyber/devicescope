@@ -1039,7 +1039,7 @@ harden authentication and add consent-gated android device agent`: 1
 
 ### 11.3 حدود ممیزی فایل‌ها و patch
 
-برای تمام 343 commit، SHA، تاریخ و subject از تاریخچه GitHub استخراج شده است. در این دور، metadata فایل‌های تغییرکرده و patch به‌صورت جداگانه برای تک‌تک commitها واکشی نشده؛ بنابراین جدول بالا تاریخچه commit کامل است، اما هنوز گزارش per-file/per-patch برای هر commit نیست. تغییرات کلیدی انتهای تاریخچه در بخش‌های قبلی این سند توضیح داده شده‌اند و برای diff دقیق هر commit، لینک commit در جدول قابل استفاده است.
+برای تمام 344 commit، SHA، تاریخ و subject از تاریخچه GitHub استخراج شده است. در این دور، metadata فایل‌های تغییرکرده و patch به‌صورت جداگانه برای تک‌تک commitها واکشی نشده؛ بنابراین جدول بالا تاریخچه commit کامل است، اما هنوز گزارش per-file/per-patch برای هر commit نیست. تغییرات کلیدی انتهای تاریخچه در بخش‌های قبلی این سند توضیح داده شده‌اند و برای diff دقیق هر commit، لینک commit در جدول قابل استفاده است.
 
 ### 11.4 مرز شاخه‌ها و وضعیت انتشار
 
@@ -1073,7 +1073,7 @@ harden authentication and add consent-gated android device agent`: 1
 | `36816289d4fc` | همان گزارش وضعیت | ثبت نبود lockfile و محدودیت تولید معتبر آن |
 | `c58927312849` | همان گزارش وضعیت | مستندسازی تشخیص runner و مرزهای باقی‌مانده persistence |
 
-**محدودیت پوشش:** تاریخچه شاخه کاری در آخرین واکشی ۳۴۳ commit دارد؛ جزئیات فایل/patch برای ۴۳ commit واکشی و بررسی شده و ۳۰۰ commit دیگر هنوز در این ممیزی مستقیم بررسی نشده‌اند. خلاصه patch به داده برگشتی GitHub محدود است؛ هرجا patch ارائه نشده باشد، درباره محتوای دقیق آن commit ادعایی نمی‌شود.
+**محدودیت پوشش:** تاریخچه شاخه کاری در آخرین واکشی ۳۴۴ commit دارد؛ جزئیات فایل/patch برای ۴۹ commit واکشی و بررسی شده و ۲۹۵ commit دیگر هنوز در این ممیزی مستقیم بررسی نشده‌اند. خلاصه patch به داده برگشتی GitHub محدود است؛ هرجا patch ارائه نشده باشد، درباره محتوای دقیق آن commit ادعایی نمی‌شود.
 
 ### بررسی لاگ‌های دو اجرای CI اخیر
 
@@ -1186,3 +1186,21 @@ harden authentication and add consent-gated android device agent`: 1
 **نکات پیگیری:** revoke اکنون token hash را می‌چرخاند و consent/emergency را پاک می‌کند؛ باید اطمینان حاصل شود همه endpointهای Agent و owner-facing در race هم‌زمان revoke را fail-closed اجرا کنند. سندهای وضعیت، snapshotهای زمانی‌اند و نباید به‌عنوان وضعیت فعلی بدون توجه به commitهای بعدی خوانده شوند.
 
 **پوشش فعلی:** ۴۳ از ۳۴۳ commit؛ ۳۰۰ commit دیگر باقی مانده‌اند.
+
+
+## 20. ممیزی مستقیم فایل‌ها و patch — batch هشتم
+
+۶ commit دیگر بررسی شد:
+
+| Commit | فایل | یافته مستند از diff |
+|---|---|---|
+| `30fa9e8b061a` | `cloudflare/safefam-api/src/index.ts` | revokeOwnedDevice در repository اضافه شد؛ update فقط برای device id + owner id + revoked_at IS NULL انجام می‌شود، token hash عوض و consent/emergency پاک می‌شود؛ در صورت عدم update، وضعیت موجود برای idempotent replay خوانده می‌شود. |
+| `90f318496a20` | `docs/NON_APK_COMPLETION_STATUS.md` | snapshot مستندات به‌روزرسانی شد؛ در این مقطع سفارش‌ها و لایسنس‌ها normalized بودند، اما pairing/device lifecycle و session هنوز بخشی از snapshot compatibility بودند. |
+| `97ba75d0be02` | `cloudflare/safefam-api/test/postgres-order-repository.test.ts` | تست فهرست سفارش مدیر با LEFT JOIN لایسنس و تست license lookup با owner/redeemed/expiry filters اضافه شد. |
+| `6149a3f1aef7` | `cloudflare/safefam-api/test/postgres-order-routing.test.ts` | mockهای routing سفارش برای listAllOrders و findActiveRedeemedLicense تکمیل شدند. |
+| `50c02071442f` | `cloudflare/safefam-api/src/index.ts` | interface متدهای listAllOrders و findActiveRedeemedLicense اضافه شد؛ مسیر admin/orders در Hyperdrive از repository می‌خواند؛ lookup لایسنس هنگام pairing در Hyperdrive از PostgreSQL انجام می‌شود، اما شمارش device seat در این نسخه هنوز از db.devices snapshot بود. |
+| `f023a0b1842e` | `cloudflare/safefam-api/src/index.ts` | listAllOrders با LEFT JOIN licenses و findActiveRedeemedLicense با فیلتر user_id، redeemed_by_user_id و expires_at پیاده‌سازی شد. |
+
+**نکات پیگیری:** در commit 50c020، lookup لایسنس normalized شده اما شمارش seatها از snapshot devices انجام می‌شود؛ این مرز دو منبع حقیقت، در commitهای transactional pairing بعدی باید با قفل و شمارش DB یکپارچه شود. تست‌های اضافه‌شده به‌تنهایی اجراشدن موفق را اثبات نمی‌کنند.
+
+**پوشش فعلی:** ۴۹ از ۳۴۴ commit؛ ۲۹۵ commit دیگر باقی مانده‌اند.
