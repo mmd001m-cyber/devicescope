@@ -1039,7 +1039,7 @@ harden authentication and add consent-gated android device agent`: 1
 
 ### 11.3 حدود ممیزی فایل‌ها و patch
 
-برای تمام 342 commit، SHA، تاریخ و subject از تاریخچه GitHub استخراج شده است. در این دور، metadata فایل‌های تغییرکرده و patch به‌صورت جداگانه برای تک‌تک commitها واکشی نشده؛ بنابراین جدول بالا تاریخچه commit کامل است، اما هنوز گزارش per-file/per-patch برای هر commit نیست. تغییرات کلیدی انتهای تاریخچه در بخش‌های قبلی این سند توضیح داده شده‌اند و برای diff دقیق هر commit، لینک commit در جدول قابل استفاده است.
+برای تمام 343 commit، SHA، تاریخ و subject از تاریخچه GitHub استخراج شده است. در این دور، metadata فایل‌های تغییرکرده و patch به‌صورت جداگانه برای تک‌تک commitها واکشی نشده؛ بنابراین جدول بالا تاریخچه commit کامل است، اما هنوز گزارش per-file/per-patch برای هر commit نیست. تغییرات کلیدی انتهای تاریخچه در بخش‌های قبلی این سند توضیح داده شده‌اند و برای diff دقیق هر commit، لینک commit در جدول قابل استفاده است.
 
 ### 11.4 مرز شاخه‌ها و وضعیت انتشار
 
@@ -1073,7 +1073,7 @@ harden authentication and add consent-gated android device agent`: 1
 | `36816289d4fc` | همان گزارش وضعیت | ثبت نبود lockfile و محدودیت تولید معتبر آن |
 | `c58927312849` | همان گزارش وضعیت | مستندسازی تشخیص runner و مرزهای باقی‌مانده persistence |
 
-**محدودیت پوشش:** تاریخچه شاخه کاری در آخرین واکشی ۳۴۲ commit دارد؛ جزئیات فایل/patch برای ۳۷ commit واکشی و بررسی شده و ۳۰۵ commit دیگر هنوز در این ممیزی مستقیم بررسی نشده‌اند. خلاصه patch به داده برگشتی GitHub محدود است؛ هرجا patch ارائه نشده باشد، درباره محتوای دقیق آن commit ادعایی نمی‌شود.
+**محدودیت پوشش:** تاریخچه شاخه کاری در آخرین واکشی ۳۴۳ commit دارد؛ جزئیات فایل/patch برای ۴۳ commit واکشی و بررسی شده و ۳۰۰ commit دیگر هنوز در این ممیزی مستقیم بررسی نشده‌اند. خلاصه patch به داده برگشتی GitHub محدود است؛ هرجا patch ارائه نشده باشد، درباره محتوای دقیق آن commit ادعایی نمی‌شود.
 
 ### بررسی لاگ‌های دو اجرای CI اخیر
 
@@ -1168,3 +1168,21 @@ harden authentication and add consent-gated android device agent`: 1
 **نکات پیگیری:** transaction pairing در این مقطع از مسیر Hyperdrive استفاده می‌کند و fallback قدیمی هنوز وجود دارد؛ consistency بین دو مسیر باید جداگانه تست شود. تست‌های pairing در source ثبت شده‌اند، اما به علت مانع runner، اجرای موفق آن‌ها اثبات نشده است. همچنین mock syntax در commit تست اولیه در commit بعدی اصلاح شده است.
 
 **پوشش فعلی:** ۳۷ از ۳۴۲ commit؛ ۳۰۵ commit دیگر باقی مانده‌اند.
+
+
+## 19. ممیزی مستقیم فایل‌ها و patch — batch هفتم
+
+۶ commit دیگر از DeviceScope بررسی شد:
+
+| Commit | فایل | یافته مستند از diff |
+|---|---|---|
+| `28d02a9acc36` | `docs/NON_APK_COMPLETION_STATUS.md` | سند وضعیت به‌روزرسانی شد و تغییرات PostgreSQL اخیر، نبود runner و عدم اجرای تست‌ها را ثبت کرد؛ در آن snapshot pairing و Agent lifecycle هنوز snapshot-based اعلام شده‌اند. |
+| `225797842e2d` | `cloudflare/safefam-api/src/index.ts` | replacement token hash در revoke validate شد؛ اگر دستگاه قبلاً revoked باشد ولی revoked_at معتبر نداشته باشد، به‌جای fallback به زمان درخواست خطای inconsistent state ایجاد می‌شود. |
+| `8350fc9ac8c4` | `docs/NON_APK_COMPLETION_STATUS.md` | شرح اتصال Hyperdrive، مسیرهای normalized orders/licenses/devices و محدودیت‌های snapshot/auth را گسترش داد؛ سند صریحاً می‌گوید Hyperdrive واقعی و staging import هنوز تنظیم/اجرا نشده‌اند. |
+| `0532849cb760` | `cloudflare/safefam-api/test/postgres-device-routing.test.ts` | تست routing فهرست دستگاه‌ها با mock revoke سازگار شد؛ تست delegation مسیر revoke به PostgreSQL اضافه شد و owner id، device id و replacement token hash را assert می‌کند. |
+| `af87064a51f3` | `cloudflare/safefam-api/test/postgres-device-repository.test.ts` | سه تست repository برای revoke اضافه شد: مالکیت و چرخش token hash همراه پاک‌سازی consent/emergency، not_found برای دستگاه غیرمالک، و رد UUID نامعتبر پیش از اتصال DB. |
+| `796b0b4c56c5` | `cloudflare/safefam-api/src/index.ts` | interface revokeOwnedDevice اضافه و مسیر POST revoke در حالت Hyperdrive به repository هدایت شد؛ توکن جایگزین به‌صورت hash ذخیره می‌شود؛ fallback snapshot برای حالت بدون Hyperdrive حفظ شده است. |
+
+**نکات پیگیری:** revoke اکنون token hash را می‌چرخاند و consent/emergency را پاک می‌کند؛ باید اطمینان حاصل شود همه endpointهای Agent و owner-facing در race هم‌زمان revoke را fail-closed اجرا کنند. سندهای وضعیت، snapshotهای زمانی‌اند و نباید به‌عنوان وضعیت فعلی بدون توجه به commitهای بعدی خوانده شوند.
+
+**پوشش فعلی:** ۴۳ از ۳۴۳ commit؛ ۳۰۰ commit دیگر باقی مانده‌اند.
