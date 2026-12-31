@@ -28,7 +28,7 @@ const object = (value: unknown): Row => value && typeof value === 'object' && !A
 const entries = (value: unknown): [string, Row][] =>
   Object.entries(object(value)).map(([key, item]) => [key, object(item)]);
 const ensureRefs = (snapshot: Snapshot) => {
-  const users = new Set(Object.values(snapshot.users).map((u) => u.id));
+  const userRows = Object.entries(snapshot.users);\n  const users = new Set(userRows.map(([, u]) => u.id));\n  if (users.size !== userRows.length) throw new Error('Snapshot contains duplicate account ids');\n  for (const [key, user] of userRows) {\n    if (!uuid(user.id) || user.username !== key || typeof user.salt !== 'string' || typeof user.passwordHash !== 'string')\n      throw new Error(`Account ${key} has an invalid identity or password record`);\n  }
   const orders = new Set(Object.values(snapshot.orders ?? {}).map((o) => o.id));
   const licenses = new Set(Object.values(snapshot.licenses ?? {}).map((l) => l.id));
   for (const [key, session] of entries(snapshot.sessions)) {
