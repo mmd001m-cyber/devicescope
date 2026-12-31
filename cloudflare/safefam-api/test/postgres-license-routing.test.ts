@@ -1,0 +1,76 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { SafeFamState } from "../src/index";
+
+async function sha256(value: string) {
+  const bytes = new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(value)));
+  return Array.from(bytes, (byte) => byte.toString(16).padStart(2, "0")).join("");
+}
+
+test("authenticated license list uses normalized PostgreSQL repository", async () => {
+  const token = "session-token-for-normalized-license-test";
+  const ownerId = "11111111-1111-4111-8111-111111111111";
+  const snapshot = {
+    users: { owner: { id: ownerId, username: "owner", salt: "", passwordHash: "" } },
+    sessions: { [await sha256(token)]: { userId: ownerId, expiresAt: Date.now() + 60_000 } },
+    pairCodes: {}, devices: {}, rates: {}, recoveryOperations: {}, supportTickets: {}, orders: {}, licenses: {},
+  };
+  const durable = {
+    storage: { get: async () => { throw new Error("Durable Object fallback must not be used"); }, put: async () => {} },
+    blockConcurrencyWhile: async (callback: () => Promise<unknown>) => callback(),
+  };
+  const env = {
+    HYPERDRIVE: { connectionString: "postgres://hyperdrive.test" },
+    USER_MANAGER: { fetch: async () => new Response("{}") },
+  };
+  let queriedOwner: string | undefined;
+  const api = new SafeFamState(
+    durable as never,
+    env as never,
+    () => ({ get: async <T,>() => structuredClone(snapshot) as T, put: async () => {} }),
+    () => ({ listOwnedDevices: async () => [] }),
+    () => ({
+      listOwnedLicenses: async (userId: string) => {
+        queriedOwner = userId;
+        return [{ id: "22222222-2222-4222-8222-222222222222", planId: "professional", redeemed: false, active: true }];
+      },
+    }),
+  );
+  const response = await api.fetch(new Request("https://devicescope.test/api/v1/licenses", {
+    headers: { cookie: `ds_session=${token}` },
+  }));
+  assert.equal(response.status, 200);
+  assert.equal(queriedOwner, ownerId);
+  const licenses = await response.json() as Array<{ planId: string }>;
+  assert.equal(licenses.length, 1);
+  assert.equal(licenses[0].planId, "professional");
+});
+
+test("normalized license list fails closed when PostgreSQL is unavailable", async () => {
+  const token = "session-token-for-normalized-license-error";
+  const ownerId = "11111111-1111-4111-8111-111111111111";
+  const snapshot = {
+    users: { owner: { id: ownerId, username: "owner", salt: "", passwordHash: "" } },
+    sessions: { [await sha256(token)]: { userId: ownerId, expiresAt: Date.now() + 60_000 } },
+    pairCodes: {}, devices: {}, rates: {}, recoveryOperations: {}, supportTickets: {}, orders: {}, licenses: {},
+  };
+  const durable = {
+    storage: { get: async () => undefined, put: async () => {} },
+    blockConcurrencyWhile: async (callback: () => Promise<unknown>) => callback(),
+  };
+  const env = {
+    HYPERDRIVE: { connectionString: "postgres://hyperdrive.test" },
+    USER_MANAGER: { fetch: async () => new Response("{}") },
+  };
+  const api = new SafeFamState(
+    durable as never,
+    env as never,
+    () => ({ get: async <T,>() => structuredClone(snapshot) as T, put: async () => {} }),
+    () => ({ listOwnedDevices: async () => [] }),
+    () => ({ listOwnedLicenses: async () => { throw new Error("database unavailable"); } }),
+  );
+  const response = await api.fetch(new Request("https://devicescope.test/api/v1/licenses", {
+    headers: { cookie: `ds_session=${token}` },
+  }));
+  assert.equal(response.status, 503);
+});
