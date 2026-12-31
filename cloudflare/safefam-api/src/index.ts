@@ -17,7 +17,10 @@ interface StateSnapshotStore {
   put(state: unknown): Promise<void>;
 }
 type StateSnapshotStoreFactory = (connectionString: string) => StateSnapshotStore;
-interface DeviceRepository { listOwnedDevices(ownerUserId: string): Promise<unknown[]> }
+interface DeviceRepository {
+  listOwnedDevices(ownerUserId: string): Promise<unknown[]>;
+  revokeOwnedDevice(ownerUserId: string, deviceId: string, replacementTokenHash: string, revokedAt: Date): Promise<{ kind: "revoked" | "replayed" | "not_found"; revokedAt?: string }>;
+}
 type DeviceRepositoryFactory = (connectionString: string) => DeviceRepository;
 interface LicenseRepository { listOwnedLicenses(ownerUserId: string): Promise<unknown[]> }
 type LicenseRepositoryFactory = (connectionString: string) => LicenseRepository;
@@ -324,6 +327,18 @@ export class SafeFamState {
       const revokeDeviceMatch = path.match(/^devices\/([^/]+)\/revoke$/);
       if (request.method === "POST" && revokeDeviceMatch) {
         const user = await this.sessionUser(request, db);
+        if (this.env.HYPERDRIVE) {
+          try {
+            const result = await this.createDeviceRepository(this.env.HYPERDRIVE.connectionString)
+              .revokeOwnedDevice(user.id, revokeDeviceMatch[1], await digest(randomHex(32)), new Date());
+            if (result.kind === "not_found") throw new HttpError(404, "Device not found");
+            return response({ revoked: true, replayed: result.kind === "replayed", revokedAt: result.revokedAt });
+          } catch (error) {
+            if (error instanceof HttpError) throw error;
+            console.error("Normalized PostgreSQL device revocation failed", error instanceof Error ? error.message : String(error));
+            throw new PersistenceError();
+          }
+        }
         const device = db.devices[revokeDeviceMatch[1]];
         if (!device || device.userId !== user.id) throw new HttpError(404, "Device not found");
         if (device.revokedAt) return response({ revoked: true, replayed: true, revokedAt: new Date(device.revokedAt).toISOString() });
