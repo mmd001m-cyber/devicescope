@@ -89,6 +89,33 @@ async function main() {
     }), { name: 'DeviceAccessError' });
     console.log('OK  cross-account consent mutation rejected');
 
+    const concurrentDecisionTime = new Date(Date.now() + 2000);
+    const concurrentDecisions = await Promise.all([
+      recordConsentDecision(prisma, {
+        ownerUserId: user.id, deviceId: device.id, feature: 'activity',
+        granted: true, osPermissionGranted: true, noticeVersion: '1',
+        decidedAt: concurrentDecisionTime,
+      }),
+      recordConsentDecision(prisma, {
+        ownerUserId: user.id, deviceId: device.id, feature: 'activity',
+        granted: false, osPermissionGranted: true, noticeVersion: '1',
+        decidedAt: concurrentDecisionTime,
+      }),
+    ]);
+    const latestConcurrentDecision = await prisma.consentRecord.findFirstOrThrow({
+      where: { deviceId: device.id, feature: 'activity' },
+      orderBy: { decidedAt: 'desc' },
+    });
+    const laterResult = concurrentDecisions[0].consent.decidedAt > concurrentDecisions[1].consent.decidedAt
+      ? concurrentDecisions[0]
+      : concurrentDecisions[1];
+    assert.equal(latestConcurrentDecision.id, laterResult.consent.id);
+    assert.equal(
+      (await prisma.userSettings.findUniqueOrThrow({ where: { deviceId: device.id } })).activityEnabled,
+      laterResult.effective,
+    );
+    console.log('OK  concurrent consent decisions serialize with deterministic latest state');
+
     const activityGranted = await recordConsentDecision(prisma, {
       ownerUserId: user.id, deviceId: device.id, feature: 'activity',
       granted: true, osPermissionGranted: true, noticeVersion: '1',
