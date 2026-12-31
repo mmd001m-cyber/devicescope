@@ -208,6 +208,19 @@ export class PostgresDeviceRepository {
     } finally { if (connected) await client.end(); }
   }
 
+  async getOwnedDevice(ownerUserId: string, deviceId: string): Promise<Record<string, unknown> | undefined> {
+    if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(ownerUserId) ||
+        !/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(deviceId)) throw new Error("Invalid owner or device id");
+    const client = this.createClient(this.connectionString);
+    let connected = false;
+    try {
+      await client.connect(); connected = true;
+      const result = await client.query('SELECT "token_hash" FROM "devices" WHERE "id"=$1 AND "user_id"=$2', [deviceId, ownerUserId]);
+      if (!result.rows[0]) return undefined;
+      return this.getActiveAgentDevice(String(result.rows[0].token_hash));
+    } finally { if (connected) await client.end(); }
+  }
+
   async saveAgentDevice(device: Record<string, any>): Promise<void> {
     if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(String(device.id)) ||
         !/^[0-9a-f]{64}$/i.test(String(device.tokenHash))) throw new Error("Invalid agent device state");
