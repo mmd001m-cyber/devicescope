@@ -53,24 +53,7 @@ npx prisma migrate diff --from-url "$DATABASE_URL" --to-schema-datamodel prisma/
 
 Migration جدید ساختار حساب Worker، نشست‌ها، pairing، دستگاه، سفارش، لایسنس، تیکت و محدودیت نرخ را با مدل Prisma هماهنگ می‌کند. ردیف‌های قدیمی email-only در دیتابیس‌های قبلی به نام کاربری legacy منتقل و با `password_reset_required=true` علامت‌گذاری می‌شوند؛ آن‌ها نباید بدون فرایند بازیابی امن اجازه ورود بگیرند.
 
-## ۳. فعال‌سازی اتصال آزمایشی Hyperdrive
-
-پس از migration و واردسازی موفق، فقط در Worker staging شناسه واقعی Hyperdrive را در `wrangler.jsonc` قرار دهید. شناسه باید از حساب Cloudflare مالک پروژه ساخته شود؛ مقدار نمونه یا شناسه ساختگی وارد نکنید:
-
-```jsonc
-{
-  "compatibility_flags": ["nodejs_compat"],
-  "hyperdrive": [
-    { "binding": "HYPERDRIVE", "id": "YOUR_REAL_HYPERDRIVE_CONFIG_ID" }
-  ]
-}
-```
-
-Worker از `pg` نسخه 8.16.3 یا بالاتر استفاده می‌کند. وقتی binding وجود داشته باشد، PostgreSQL snapshot منبع state API می‌شود و Durable Object فقط درخواست‌ها را به‌ترتیب هماهنگ می‌کند. اگر ردیف snapshot وجود نداشته باشد یا checksum آن ناسازگار باشد، API با 503 متوقف می‌شود و به state خالی یا نسخه قدیمی برنمی‌گردد.
-
-**محدودیت معماری این مرحله:** API هنوز از ساختار JSON سازگار با Worker استفاده می‌کند و آن را در `worker_state_snapshots` می‌نویسد. جداول نرمال‌شده کاربران، دستگاه‌ها، رویدادها و سفارش‌ها در import برای تطبیق و مهاجرت آتی ساخته می‌شوند، اما endpointهای API هنوز مستقیماً روی آن جداول CRUD انجام نمی‌دهند. پیاده‌سازی repositoryهای نرمال‌شده فاز بعدی است.
-
-## ۴. Dry-run و واردسازی
+## ۳. Dry-run و واردسازی
 
 ابتدا فقط گزارش و checksum را بررسی کنید:
 
@@ -95,6 +78,23 @@ npm run db:verify-import
 - سوابق sync قدیمی به‌صورت JSON حفظ می‌شوند؛ شناسه batch ساختگی تولید نمی‌شود.
 - اجرای اسکریپت با `NODE_ENV=production` ممنوع است.
 
+## ۴. فعال‌سازی اتصال آزمایشی Hyperdrive
+
+پس از migration و واردسازی موفق، فقط در Worker staging شناسه واقعی Hyperdrive را در `wrangler.jsonc` قرار دهید. شناسه باید از حساب Cloudflare مالک پروژه ساخته شود؛ مقدار نمونه یا شناسه ساختگی وارد نکنید:
+
+```jsonc
+{
+  "compatibility_flags": ["nodejs_compat"],
+  "hyperdrive": [
+    { "binding": "HYPERDRIVE", "id": "YOUR_REAL_HYPERDRIVE_CONFIG_ID" }
+  ]
+}
+```
+
+Worker از `pg` نسخه 8.16.3 یا بالاتر استفاده می‌کند. وقتی binding وجود داشته باشد، PostgreSQL snapshot منبع state API می‌شود و Durable Object فقط درخواست‌ها را به‌ترتیب هماهنگ می‌کند. اگر ردیف snapshot وجود نداشته باشد یا checksum آن ناسازگار باشد، API با 503 متوقف می‌شود و به state خالی یا نسخه قدیمی برنمی‌گردد.
+
+**محدودیت معماری این مرحله:** API هنوز از ساختار JSON سازگار با Worker استفاده می‌کند و آن را در `worker_state_snapshots` می‌نویسد. جداول نرمال‌شده کاربران، دستگاه‌ها، رویدادها و سفارش‌ها در import برای تطبیق و مهاجرت آتی ساخته می‌شوند، اما endpointهای API هنوز مستقیماً روی آن جداول CRUD انجام نمی‌دهند. پیاده‌سازی repositoryهای نرمال‌شده فاز بعدی است.
+
 ## ۵. تطبیق و تأیید
 
 پیش از هر تصمیم معماری:
@@ -113,4 +113,4 @@ npm run db:verify-import
 3. خطا را رفع و dry-run را تکرار کنید.
 4. تا پایان بررسی مستقل، داده مبدأ را حذف یا تغییر ندهید.
 
-این runbook به‌تنهایی Worker را به PostgreSQL متصل نمی‌کند و cutover انجام نمی‌دهد. اتصال Hyperdrive، پیاده‌سازی repositoryهای عملیاتی، مقایسه خواندن/نوشتن، مانیتورینگ و تأیید جداگانه مالک قبل از هر انتقال ترافیک لازم است.
+این runbook به‌تنهایی cutover انجام نمی‌دهد. کد مسیر Hyperdrive آماده است، اما تا زمانی که شناسه واقعی Hyperdrive حساب مالک در پیکربندی staging قرار نگیرد و اتصال آزمایش نشود، Worker همچنان از Durable Object به‌عنوان منبع state استفاده می‌کند. پیاده‌سازی repositoryهای نرمال‌شده، مقایسه خواندن/نوشتن، مانیتورینگ و تأیید جداگانه مالک پیش از هر انتقال ترافیک لازم است.
