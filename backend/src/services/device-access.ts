@@ -17,6 +17,23 @@ export class ConsentRequiredError extends Error {
 }
 
 const CONSENTABLE_FEATURES = new Set(["location", "activity", "app_usage", "call_log", "emergency_location"]);
+/** Retry bounded PostgreSQL serialization conflicts; never retry validation or access errors. */
+async function withSerializableRetry<T>(
+  db: PrismaClient,
+  operation: (tx: Prisma.TransactionClient) => Promise<T>,
+): Promise<T> {
+  for (let attempt = 0; ; attempt += 1) {
+    try {
+      return await db.$transaction(operation, {
+        isolationLevel: Prisma.TransactionIsolationLevel.Serializable,
+      });
+    } catch (error) {
+      const retryable = error instanceof Prisma.PrismaClientKnownRequestError && error.code === "P2034";
+      if (!retryable || attempt >= 2) throw error;
+    }
+  }
+}
+
 
 export async function listOwnedDevices(
   db: DeviceAccessClient,
@@ -70,7 +87,7 @@ export async function recordConsentDecision(
     throw new Error("Invalid consent notice version");
   }
 
-  return db.$transaction(async (tx) => {
+  return withSerializableRetry(db, async (tx) => {
     const device = await tx.device.findFirst({
       where: { id: input.deviceId, userId: input.ownerUserId, revokedAt: null },
       select: { id: true },
@@ -134,7 +151,7 @@ export async function recordConsentDecision(
     }
 
     return { consent, effective };
-  }, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable });
+  });
 }
 
 /**
@@ -160,7 +177,7 @@ export async function recordConsentedLocation(
     throw new Error("Invalid location coordinates or accuracy");
   }
 
-  return db.$transaction(async (tx) => {
+  return withSerializableRetry(db, async (tx) => {
     const device = await tx.device.findFirst({
       where: { id: input.deviceId, userId: input.ownerUserId, revokedAt: null },
       select: {
@@ -203,5 +220,5 @@ export async function recordConsentedLocation(
     });
     if (!location) throw new Error("Location write could not be confirmed");
     return { created: result.count === 1, location };
-  }, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable });
+  });
 }
