@@ -12,6 +12,7 @@ interface Env extends MessagingEnv {
   ADMIN_API_TOKEN?: string;
   LICENSE_SIGNING_SECRET?: string;
   REQUIRE_LICENSE_FOR_PAIRING?: string;
+  ENABLE_STATE_EXPORT?: string;
   STATE: {
     idFromName(name: string): unknown;
     get(id: unknown): { fetch(request: Request): Promise<Response> };
@@ -351,6 +352,24 @@ export class SafeFamState {
       if (request.method === "GET" && path === "support/tickets") {
         const user = await this.sessionUser(request, db);
         return response(Object.values(db.supportTickets).filter(t => t.userId === user.id).sort((a, b) => b.createdAt - a.createdAt));
+      }
+
+      // One-time staging export. Disabled unless an operator explicitly enables it and supplies the admin token.
+      if (request.method === "GET" && path === "admin/export-state") {
+        if (this.env.ENABLE_STATE_EXPORT !== "true") throw new HttpError(404, "State export is disabled");
+        if (!adminAuthorized(request, this.env)) throw new HttpError(401, "Admin authentication required");
+        if (Object.keys(db.recoveryOperations ?? {}).length > 0)
+          throw new HttpError(409, "Wait for account recovery operations to expire before exporting");
+        await this.state.storage.put("state", db);
+        const snapshot = JSON.stringify({
+          format: "devicescope-worker-state-v1",
+          exportedAt: new Date().toISOString(),
+          ...db,
+          recoveryOperations: {},
+        });
+        if (encoder.encode(snapshot).byteLength > 5 * 1024 * 1024)
+          throw new HttpError(413, "State export exceeds the 5 MiB staging export limit");
+        return new Response(snapshot, { status: 200, headers: JSON_HEADERS });
       }
 
       // Secret-protected administrative operations. The admin token is never returned to the browser.
