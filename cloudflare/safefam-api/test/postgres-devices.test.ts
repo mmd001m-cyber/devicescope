@@ -121,7 +121,7 @@ test("pairing-code issuance locks owner, replaces old codes, and commits atomica
   const calls: string[] = [];
   const client: DeviceQueryClient = {
     connect: async () => {},
-    query: async (sql) => { calls.push(sql); return { rows: sql.includes('SELECT "id","demo_used_at"') ? [{ id: ownerId, demo_used_at: null }] : []; },
+    query: async (sql) => { calls.push(sql); return { rows: sql.includes('SELECT "id","demo_used_at"') ? [{ id: ownerId, demo_used_at: null }] : [] };
     end: async () => {},
   };
   const repo = new PostgresDeviceRepository("postgres://test", () => client);
