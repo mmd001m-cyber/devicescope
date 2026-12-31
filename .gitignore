@@ -2,3 +2,6 @@ node_modules/
 dist/
 .env
 verify-phase2.log
+
+# Temporary private snapshots exported for one-time staging migration
+*.worker-state.json
