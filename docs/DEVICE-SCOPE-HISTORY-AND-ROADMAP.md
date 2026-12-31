@@ -1039,7 +1039,7 @@ harden authentication and add consent-gated android device agent`: 1
 
 ### 11.3 حدود ممیزی فایل‌ها و patch
 
-برای تمام 334 commit، SHA، تاریخ و subject از تاریخچه GitHub استخراج شده است. در این دور، metadata فایل‌های تغییرکرده و patch به‌صورت جداگانه برای تک‌تک commitها واکشی نشده؛ بنابراین جدول بالا تاریخچه commit کامل است، اما هنوز گزارش per-file/per-patch برای هر commit نیست. تغییرات کلیدی انتهای تاریخچه در بخش‌های قبلی این سند توضیح داده شده‌اند و برای diff دقیق هر commit، لینک commit در جدول قابل استفاده است.
+برای تمام 338 commit، SHA، تاریخ و subject از تاریخچه GitHub استخراج شده است. در این دور، metadata فایل‌های تغییرکرده و patch به‌صورت جداگانه برای تک‌تک commitها واکشی نشده؛ بنابراین جدول بالا تاریخچه commit کامل است، اما هنوز گزارش per-file/per-patch برای هر commit نیست. تغییرات کلیدی انتهای تاریخچه در بخش‌های قبلی این سند توضیح داده شده‌اند و برای diff دقیق هر commit، لینک commit در جدول قابل استفاده است.
 
 ### 11.4 مرز شاخه‌ها و وضعیت انتشار
 
@@ -1073,8 +1073,26 @@ harden authentication and add consent-gated android device agent`: 1
 | `36816289d4fc` | همان گزارش وضعیت | ثبت نبود lockfile و محدودیت تولید معتبر آن |
 | `c58927312849` | همان گزارش وضعیت | مستندسازی تشخیص runner و مرزهای باقی‌مانده persistence |
 
-**محدودیت پوشش:** تاریخچه شاخه کاری اکنون ۳۳۶ commit دارد؛ جزئیات فایل/patch برای ۷ commit اخیر واکشی شده و ۳۲۹ commit قدیمی‌تر هنوز در این ممیزی مستقیم بررسی نشده‌اند. خلاصه patch به داده برگشتی GitHub محدود است؛ هرجا patch ارائه نشده باشد، درباره محتوای دقیق آن commit ادعایی نمی‌شود.
+**محدودیت پوشش:** تاریخچه شاخه کاری در آخرین واکشی ۳۳۸ commit دارد؛ جزئیات فایل/patch برای ۱۳ commit واکشی و بررسی شده و ۳۲۵ commit دیگر هنوز در این ممیزی مستقیم بررسی نشده‌اند. خلاصه patch به داده برگشتی GitHub محدود است؛ هرجا patch ارائه نشده باشد، درباره محتوای دقیق آن commit ادعایی نمی‌شود.
 
 ### بررسی لاگ‌های دو اجرای CI اخیر
 
 برای jobهای Taghvim (`164212817541`) و DeviceScope (`164209432851`) درخواست دریافت log انجام شد، اما GitHub پاسخ `404 BlobNotFound` داد. بنابراین log قابل بررسی نبود. شواهد قبلی از jobs API همچنان نشان می‌دهد هر دو Job با `steps=[]` خاتمه یافته‌اند؛ علت ریشه‌ای runner از این داده‌ها قابل تعیین نیست.
+
+
+## 14. ممیزی مستقیم فایل‌ها و patch — batch دوم
+
+در این batch، diff کامل ۶ commit دیگر از شاخه کاری واکشی و بررسی شد:
+
+| Commit | فایل | یافته مستند از diff |
+|---|---|---|
+| `79b0b7e7481d` | `.github/workflows/phase2.yml` | runner از ubuntu-22.04 به ubuntu-24.04 تغییر کرد. |
+| `c88657b6d56a` | همان workflow | runner از ubuntu-24.04 به ubuntu-22.04 بازگردانده شد؛ این دو commit نشان‌دهنده رفت‌وبرگشت نسخه runner هستند، نه اثبات رفع مشکل تخصیص runner. |
+| `ec15309ac2e0` | `cloudflare/safefam-api/test/postgres-device-routing.test.ts` | نوع ورودی mockهای pairDevice و saveAgentDevice از Record<string, unknown> به Record<string, any> تغییر کرد. این تغییر در تست‌ها شل‌تر کردن type contract است؛ موفقیت typecheck از آن قابل استنتاج نیست. |
+| `9ad20be8a49e` | `docs/ENGINEERING-EXECUTION-STATUS-2026-12-31.md` | مستند hardening: اصلاح fallback persistence بازگشتی، token-hash compare-and-set fence برای جلوگیری از نوشتن Agent پس از revoke، تغییر lookup مالک برای مشاهده دستگاه revoked، جلوگیری از emergency action روی دستگاه revoked، و افزایش تست‌ها. همان سند صریحاً می‌گوید تست‌ها هنوز اجرا نشده‌اند و CI runner کار نمی‌کند. |
+| `65b434f3dc90` | `cloudflare/safefam-api/test/postgres-device-routing.test.ts` | bearer آزمایشی به رشته ۶۴ کاراکتری تغییر کرد تا قالب معتبر مورد انتظار تست hash را داشته باشد؛ این صرفاً اصلاح داده تست است. |
+| `de7c72a19318` | همان تست | تابع emptySnapshot اضافه و mock مربوط به snapshot store به سازنده SafeFamState تزریق شد؛ هدف، فراهم کردن وابستگی snapshot در تست‌های PostgreSQL route است. diff نشان می‌دهد پیش از این مقدار undefined تزریق می‌شد. |
+
+**یادداشت فنی:** تغییر runner در دو commit متوالی به‌تنهایی runner allocation را حل نمی‌کند. مستند hardening خودش مرزهای باز را مشخص کرده: تست‌های committed اما unexecuted، نبود محیط PostgreSQL در دسترس برای آزمون integration/concurrency، باقی‌ماندن مرزهای snapshot در بخش‌های دیگر، نیاز به lockfile و npm ci، و عدم مجوز Production. این موارد باید در نتیجه ممیزی به‌عنوان blockers ثبت بمانند.
+
+**پوشش فعلی:** ۱۳ از ۳۳۸ commit دارای واکشی و بررسی مستقیم فایل/patch هستند؛ ۳۲۵ commit دیگر باقی مانده‌اند. شاخه هدف همچنان `work/devicescope-unified-backend-redesign` است و هیچ merge به main یا deploy در این عملیات انجام نشده است.
