@@ -39,6 +39,7 @@ test("authenticated order list uses normalized PostgreSQL repository", async () 
       submitPaymentReference: async () => ({ kind: "not_found" as const }),
       approveOrder: async () => ({ kind: "not_found" as const }),
       rejectOrder: async () => ({ kind: "not_found" as const }),
+      redeemLicense: async () => ({ redeemed: false }),
     }),
   );
   const response = await api.fetch(new Request("https://devicescope.test/api/v1/orders", {
