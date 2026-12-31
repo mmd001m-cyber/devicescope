@@ -96,7 +96,7 @@ async function restoreSession(){
   try{
     const d=await apiRequest("/auth/me");
     window.registeredUsername=d.username;
-    const account=document.querySelector("#account .card p");
+    const account=document.getElementById("accountIdentity");
     if(account)account.textContent="نام کاربری: "+d.username;
     showPage("dashboard");
     await loadDashboardSummary();
