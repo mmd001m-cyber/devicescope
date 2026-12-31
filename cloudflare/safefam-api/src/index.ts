@@ -247,6 +247,22 @@ export class SafeFamState {
         }));
         return response(devices);
       }
+      const revokeDeviceMatch = path.match(/^devices\/([^/]+)\/revoke$/);
+      if (request.method === "POST" && revokeDeviceMatch) {
+        const user = await this.sessionUser(request, db);
+        const device = db.devices[revokeDeviceMatch[1]];
+        if (!device || device.userId !== user.id) throw new HttpError(404, "Device not found");
+        if (device.revokedAt) return response({ revoked: true, replayed: true, revokedAt: new Date(device.revokedAt).toISOString() });
+        device.revokedAt = Date.now();
+        device.tokenHash = await digest(randomHex(32));
+        device.consents = {};
+        device.emergencyMode = false;
+        delete device.emergencyCommandId;
+        delete device.emergencyRequestedAt;
+        delete device.emergencyAcknowledgedAt;
+        await this.state.storage.put("state", db);
+        return response({ revoked: true, replayed: false, revokedAt: new Date(device.revokedAt).toISOString() });
+      }
       // User-facing commercial order and support APIs.
       if (request.method === "POST" && path === "orders") {
         const user = await this.sessionUser(request, db);
