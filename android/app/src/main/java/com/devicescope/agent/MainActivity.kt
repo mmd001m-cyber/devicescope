@@ -197,7 +197,9 @@ class MainActivity : Activity() {
     }
 
     private fun revokeConsent() {
-        prefs.edit().putBoolean("activity_consent", false).putBoolean("revoke_pending", true).apply()
+        // Discard any locally queued usage collected under the previous consent.
+        prefs.edit().putBoolean("activity_consent", false).putBoolean("revoke_pending", true)
+            .remove("pending_usage_batch").apply()
         consent.isChecked = false
         if (SecureStore.read(this) == null) { status.text = "رضایت محلی لغو شد."; return }
         scheduleWorker()
