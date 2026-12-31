@@ -15,6 +15,7 @@ SET "username" = 'legacy_' || substr(replace("id"::text, '-', ''), 1, 20),
 WHERE "username" IS NULL;
 
 ALTER TABLE "users" ALTER COLUMN "username" SET NOT NULL;
+ALTER TABLE "users" ALTER COLUMN "password_salt" DROP DEFAULT;
 CREATE UNIQUE INDEX "users_username_key" ON "users"("username");
 
 ALTER TABLE "pairing_codes"
@@ -144,3 +145,5 @@ UPDATE "devices" AS d
 SET "owner" = u."username"
 FROM "users" AS u
 WHERE d."user_id" = u."id" AND d."owner" = '';
+
+ALTER TABLE "devices" ALTER COLUMN "owner" DROP DEFAULT;
