@@ -1039,7 +1039,7 @@ harden authentication and add consent-gated android device agent`: 1
 
 ### 11.3 حدود ممیزی فایل‌ها و patch
 
-برای تمام 344 commit، SHA، تاریخ و subject از تاریخچه GitHub استخراج شده است. در این دور، metadata فایل‌های تغییرکرده و patch به‌صورت جداگانه برای تک‌تک commitها واکشی نشده؛ بنابراین جدول بالا تاریخچه commit کامل است، اما هنوز گزارش per-file/per-patch برای هر commit نیست. تغییرات کلیدی انتهای تاریخچه در بخش‌های قبلی این سند توضیح داده شده‌اند و برای diff دقیق هر commit، لینک commit در جدول قابل استفاده است.
+برای تمام 345 commit، SHA، تاریخ و subject از تاریخچه GitHub استخراج شده است. در این دور، metadata فایل‌های تغییرکرده و patch به‌صورت جداگانه برای تک‌تک commitها واکشی نشده؛ بنابراین جدول بالا تاریخچه commit کامل است، اما هنوز گزارش per-file/per-patch برای هر commit نیست. تغییرات کلیدی انتهای تاریخچه در بخش‌های قبلی این سند توضیح داده شده‌اند و برای diff دقیق هر commit، لینک commit در جدول قابل استفاده است.
 
 ### 11.4 مرز شاخه‌ها و وضعیت انتشار
 
@@ -1073,7 +1073,7 @@ harden authentication and add consent-gated android device agent`: 1
 | `36816289d4fc` | همان گزارش وضعیت | ثبت نبود lockfile و محدودیت تولید معتبر آن |
 | `c58927312849` | همان گزارش وضعیت | مستندسازی تشخیص runner و مرزهای باقی‌مانده persistence |
 
-**محدودیت پوشش:** تاریخچه شاخه کاری در آخرین واکشی ۳۴۴ commit دارد؛ جزئیات فایل/patch برای ۴۹ commit واکشی و بررسی شده و ۲۹۵ commit دیگر هنوز در این ممیزی مستقیم بررسی نشده‌اند. خلاصه patch به داده برگشتی GitHub محدود است؛ هرجا patch ارائه نشده باشد، درباره محتوای دقیق آن commit ادعایی نمی‌شود.
+**محدودیت پوشش:** تاریخچه شاخه کاری در آخرین واکشی ۳۴۵ commit دارد؛ جزئیات فایل/patch برای ۴۹ commit واکشی و بررسی شده و ۲۹۶ commit دیگر هنوز در این ممیزی مستقیم بررسی نشده‌اند. خلاصه patch به داده برگشتی GitHub محدود است؛ هرجا patch ارائه نشده باشد، درباره محتوای دقیق آن commit ادعایی نمی‌شود.
 
 ### بررسی لاگ‌های دو اجرای CI اخیر
 
@@ -1095,7 +1095,7 @@ harden authentication and add consent-gated android device agent`: 1
 
 **یادداشت فنی:** تغییر runner در دو commit متوالی به‌تنهایی runner allocation را حل نمی‌کند. مستند hardening خودش مرزهای باز را مشخص کرده: تست‌های committed اما unexecuted، نبود محیط PostgreSQL در دسترس برای آزمون integration/concurrency، باقی‌ماندن مرزهای snapshot در بخش‌های دیگر، نیاز به lockfile و npm ci، و عدم مجوز Production. این موارد باید در نتیجه ممیزی به‌عنوان blockers ثبت بمانند.
 
-**پوشش فعلی:** ۱۳ از ۳۳۸ commit دارای واکشی و بررسی مستقیم فایل/patch هستند؛ ۳۲۵ commit دیگر باقی مانده‌اند. شاخه هدف همچنان `work/devicescope-unified-backend-redesign` است و هیچ merge به main یا deploy در این عملیات انجام نشده است.
+**وضعیت به‌روز پوشش:** ۴۹ commit یکتا از تاریخچه فعلی دارای واکشی و بررسی مستقیم فایل/patch هستند؛ شاخه هدف همچنان `work/devicescope-unified-backend-redesign` است.
 
 
 ## 15. ممیزی مستقیم فایل‌ها و patch — batch سوم
@@ -1113,7 +1113,7 @@ harden authentication and add consent-gated android device agent`: 1
 
 **نکته امنیتی/صحت:** منطق token fence در source و تست‌های متناظر قابل مشاهده است؛ اما اثبات رفتار race در PostgreSQL واقعی به اجرای integration test هم‌زمان نیاز دارد. تست‌های موجود و assertions، به‌تنهایی نتیجه اجرایی PASS محسوب نمی‌شوند.
 
-**پوشش فعلی:** ۱۹ از ۳۳۹ commit؛ ۳۲۰ commit دیگر هنوز بررسی مستقیم فایل/patch نشده‌اند. شاخه هدف همان `work/devicescope-unified-backend-redesign` است.
+**پوشش فعلی:** ۴۹ از ۳۴۵ commit؛ ۲۹۶ commit دیگر باقی مانده‌اند.
 
 
 ## 16. ممیزی مستقیم فایل‌ها و patch — batch چهارم
@@ -1131,7 +1131,7 @@ harden authentication and add consent-gated android device agent`: 1
 
 **نکات پیگیری:** مسیر getOwnedDevice در commit اولیه هنوز به active-agent lookup وابسته بود؛ اصلاح بعدی e12d5d آن را به خواندن مستقیم رکورد تغییر داد. مسیر persistOwnedDevice در Hyperdrive از saveAgentDevice استفاده می‌کند؛ باید بررسی شود عملیات owner emergency stop برای دستگاه revoked با قید revoked_at IS NULL سازگار است یا خیر. همچنین fallback snapshot و مسیر normalized باید در integration test با سناریوهای revoked و concurrent write پوشش داده شوند.
 
-**پوشش فعلی:** ۲۵ از ۳۴۰ commit؛ ۳۱۵ commit دیگر باقی مانده‌اند. هیچ merge یا Production deploy انجام نشده است.
+**پوشش فعلی:** ۴۹ از ۳۴۵ commit؛ ۲۹۶ commit دیگر باقی مانده‌اند.
 
 
 ## 17. ممیزی مستقیم فایل‌ها و patch — batch پنجم
@@ -1149,7 +1149,7 @@ harden authentication and add consent-gated android device agent`: 1
 
 **نکات پیگیری:** commit 0b9c683 دارای recursion در fallback است؛ این موضوع با c0f8e1a0 اصلاح شد و در batch قبلی ثبت شده است. پیاده‌سازی saveAgentDevice در این مرحله update را فقط بر اساس device id انجام می‌داد؛ بعداً شرط token hash و revoked_at به آن اضافه شد. این توالی مهم است و باید در گزارش نهایی به‌عنوان hardening بعدی، نه ویژگی نسخه اولیه، فهمیده شود.
 
-**پوشش فعلی:** ۳۱ از ۳۴۱ commit؛ ۳۱۰ commit دیگر باقی مانده‌اند.
+**پوشش فعلی:** ۴۹ از ۳۴۵ commit؛ ۲۹۶ commit دیگر باقی مانده‌اند.
 
 
 ## 18. ممیزی مستقیم فایل‌ها و patch — batch ششم
@@ -1167,7 +1167,7 @@ harden authentication and add consent-gated android device agent`: 1
 
 **نکات پیگیری:** transaction pairing در این مقطع از مسیر Hyperdrive استفاده می‌کند و fallback قدیمی هنوز وجود دارد؛ consistency بین دو مسیر باید جداگانه تست شود. تست‌های pairing در source ثبت شده‌اند، اما به علت مانع runner، اجرای موفق آن‌ها اثبات نشده است. همچنین mock syntax در commit تست اولیه در commit بعدی اصلاح شده است.
 
-**پوشش فعلی:** ۳۷ از ۳۴۲ commit؛ ۳۰۵ commit دیگر باقی مانده‌اند.
+**پوشش فعلی:** ۴۹ از ۳۴۵ commit؛ ۲۹۶ commit دیگر باقی مانده‌اند.
 
 
 ## 19. ممیزی مستقیم فایل‌ها و patch — batch هفتم
@@ -1185,7 +1185,7 @@ harden authentication and add consent-gated android device agent`: 1
 
 **نکات پیگیری:** revoke اکنون token hash را می‌چرخاند و consent/emergency را پاک می‌کند؛ باید اطمینان حاصل شود همه endpointهای Agent و owner-facing در race هم‌زمان revoke را fail-closed اجرا کنند. سندهای وضعیت، snapshotهای زمانی‌اند و نباید به‌عنوان وضعیت فعلی بدون توجه به commitهای بعدی خوانده شوند.
 
-**پوشش فعلی:** ۴۳ از ۳۴۳ commit؛ ۳۰۰ commit دیگر باقی مانده‌اند.
+**پوشش فعلی:** ۴۹ از ۳۴۵ commit؛ ۲۹۶ commit دیگر باقی مانده‌اند.
 
 
 ## 20. ممیزی مستقیم فایل‌ها و patch — batch هشتم
@@ -1203,4 +1203,4 @@ harden authentication and add consent-gated android device agent`: 1
 
 **نکات پیگیری:** در commit 50c020، lookup لایسنس normalized شده اما شمارش seatها از snapshot devices انجام می‌شود؛ این مرز دو منبع حقیقت، در commitهای transactional pairing بعدی باید با قفل و شمارش DB یکپارچه شود. تست‌های اضافه‌شده به‌تنهایی اجراشدن موفق را اثبات نمی‌کنند.
 
-**پوشش فعلی:** ۴۹ از ۳۴۴ commit؛ ۲۹۵ commit دیگر باقی مانده‌اند.
+**پوشش فعلی:** ۴۹ از ۳۴۵ commit؛ ۲۹۶ commit دیگر باقی مانده‌اند.
