@@ -197,7 +197,7 @@ test("agent state update persists consent, telemetry and sync history as normali
     batches: ["batch-1"], syncLogs: [{ status: "accepted", accepted: 1, rejected: 0, startedAt: 1, finishedAt: 2 }],
   });
   assert.match(sql, /UPDATE "devices" SET/);
-  assert.match(sql, /AND "token_hash"=\\$17 AND "revoked_at" IS NULL/);
+  assert.match(sql, /AND "token_hash"=\$17 AND "revoked_at" IS NULL/);
   assert.match(sql, /"sync_history"=\$16::jsonb/);
   assert.equal(values?.[0], "22222222-2222-4222-8222-222222222222");
   assert.equal(values?.[1], "b".repeat(64));
