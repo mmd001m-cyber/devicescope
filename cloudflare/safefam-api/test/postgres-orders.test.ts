@@ -178,3 +178,23 @@ test("order rejection is a conditional transition from pending_review", async ()
   assert.match(sql, /WHERE "id"=\$1 AND "status"='pending_review'/);
   assert.equal(result.kind, "rejected");
 });
+
+test("license redemption is owner-scoped and cannot bind an expired or foreign license", async () => {
+  let sql = "";
+  let values: unknown[] | undefined;
+  const repo = new PostgresOrderRepository("postgres://test", () => ({
+    connect: async () => {},
+    query: async (query, params) => {
+      sql = query; values = params;
+      return { rows: [{ seats: 2, expires_at: new Date("2027-12-01T00:00:00.000Z") }] };
+    },
+    end: async () => {},
+  }));
+  const redeemedAt = new Date("2026-12-31T00:00:00.000Z");
+  const result = await repo.redeemLicense(ownerId, "33333333-3333-4333-8333-333333333333", redeemedAt);
+  assert.match(sql, /"id"=\$1 AND "user_id"=\$2/);
+  assert.match(sql, /"expires_at">\$3/);
+  assert.deepEqual(values, ["33333333-3333-4333-8333-333333333333", ownerId, redeemedAt]);
+  assert.equal(result.redeemed, true);
+  assert.equal(result.seats, 2);
+});
