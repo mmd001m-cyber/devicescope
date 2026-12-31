@@ -10,7 +10,8 @@
     "db:seed": "tsx --env-file=.env scripts/seed.ts",
     "db:verify": "tsx --env-file=.env scripts/verify.ts",
     "typecheck": "tsc --noEmit",
-    "db:import-worker-state": "tsx --env-file=.env scripts/import-worker-state.ts"
+    "db:import-worker-state": "tsx --env-file=.env scripts/import-worker-state.ts",
+    "db:verify-import": "tsx --env-file=.env scripts/verify-import.ts"
   },
   "dependencies": {
     "@prisma/client": "6.19.0"
