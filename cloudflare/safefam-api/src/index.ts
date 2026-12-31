@@ -15,6 +15,8 @@ interface StateSnapshotStore {
   put(state: unknown): Promise<void>;
 }
 type StateSnapshotStoreFactory = (connectionString: string) => StateSnapshotStore;
+interface DeviceRepository { listOwnedDevices(ownerUserId: string): Promise<unknown[]> }
+type DeviceRepositoryFactory = (connectionString: string) => DeviceRepository;
 
 interface Env extends MessagingEnv {
   ADMIN_API_TOKEN?: string;
@@ -141,6 +143,7 @@ export class SafeFamState {
     private state: DurableState,
     private env: Env,
     private createPostgresStore: StateSnapshotStoreFactory = (connectionString) => new PostgresStateStore(connectionString),
+    private createDeviceRepository: DeviceRepositoryFactory = (connectionString) => new PostgresDeviceRepository(connectionString),
   ) {}
   fetch(request: Request): Promise<Response> {
     return this.state.blockConcurrencyWhile(() => this.handle(request));
@@ -284,7 +287,7 @@ export class SafeFamState {
         const user = await this.sessionUser(request, db);
         if (this.env.HYPERDRIVE) {
           try {
-            const devices = await new PostgresDeviceRepository(this.env.HYPERDRIVE.connectionString)
+            const devices = await this.createDeviceRepository(this.env.HYPERDRIVE.connectionString)
               .listOwnedDevices(user.id);
             return response(devices);
           } catch (error) {
