@@ -5,6 +5,7 @@ import { PrismaClient } from '@prisma/client';
 type Row = Record<string, any>;
 type Snapshot = {
   format?: string;
+  exportedAt?: string;
   users: Record<string, Row>;
   sessions?: Record<string, Row>;
   pairCodes?: Record<string, Row>;
@@ -28,6 +29,14 @@ const date = (value: unknown, fallback?: Date): Date => {
 const object = (value: unknown): Row => value && typeof value === 'object' && !Array.isArray(value) ? value as Row : {};
 const entries = (value: unknown): [string, Row][] =>
   Object.entries(object(value)).map(([key, item]) => [key, object(item)]);
+function canonicalJson(value: unknown): string {
+  if (Array.isArray(value)) return `[${value.map(canonicalJson).join(",")}]`;
+  if (value && typeof value === 'object') {
+    const record = value as Row;
+    return `{${Object.keys(record).sort().map((key) => `${JSON.stringify(key)}:${canonicalJson(record[key])}`).join(",")}}`;
+  }
+  return JSON.stringify(value) ?? 'null';
+}
 const ensureRefs = (snapshot: Snapshot) => {
   const userRows = Object.entries(snapshot.users);
   const users = new Set(userRows.map(([, u]) => u.id));
@@ -79,6 +88,7 @@ async function main() {
   snapshot.supportTickets ??= {};
   snapshot.orders ??= {};
   snapshot.licenses ??= {};
+  const { format: _format, exportedAt: _exportedAt, ...workerState } = snapshot;
 
   // Recovery retry records temporarily contain the newly-issued raw recovery code.
   // Never copy that short-lived plaintext into the relational database.
@@ -217,6 +227,15 @@ async function main() {
       key, timestamps: Array.isArray(timestamps) ? timestamps : [], updatedAt: now,
     }));
     if (rateLimits.length) await tx.rateLimitBucket.createMany({ data: rateLimits as any });
+
+    const stateChecksum = createHash('sha256').update(canonicalJson(workerState)).digest('hex');
+    await tx.workerStateSnapshot.create({
+      data: {
+        id: 'safefam-global-state-v1',
+        state: workerState as any,
+        checksum: stateChecksum,
+      },
+    });
   }, { isolationLevel: 'Serializable', timeout: 120_000 });
 
   console.log(JSON.stringify(report, null, 2));
