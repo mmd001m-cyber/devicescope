@@ -29,6 +29,7 @@ test("authenticated device list uses normalized PostgreSQL repository in Hyperdr
     env as never,
     () => ({ get: async <T,>() => structuredClone(snapshot) as T, put: async () => {} }),
     () => ({
+      revokeOwnedDevice: async () => ({ kind: "not_found" as const }),
       listOwnedDevices: async (userId: string) => {
         queriedOwner = userId;
         return [{
@@ -74,10 +75,50 @@ test("normalized device list returns 503 when PostgreSQL read fails", async () =
     durable as never,
     env as never,
     () => ({ get: async <T,>() => structuredClone(snapshot) as T, put: async () => {} }),
-    () => ({ listOwnedDevices: async () => { throw new Error("database unavailable"); } }),
+    () => ({ listOwnedDevices: async () => { throw new Error("database unavailable"); }, revokeOwnedDevice: async () => ({ kind: "not_found" as const }) }),
   );
   const response = await api.fetch(new Request("https://devicescope.test/api/v1/devices", {
     headers: { cookie: `ds_session=${token}` },
   }));
   assert.equal(response.status, 503);
+});
+
+
+test("device revocation route delegates owner and device ids to PostgreSQL", async () => {
+  const token = "session-token-for-device-revoke";
+  const ownerId = "11111111-1111-4111-8111-111111111111";
+  const deviceId = "22222222-2222-4222-8222-222222222222";
+  const snapshot = {
+    users: { owner: { id: ownerId, username: "owner", salt: "", passwordHash: "" } },
+    sessions: { [await sha256(token)]: { userId: ownerId, expiresAt: Date.now() + 60_000 } },
+    pairCodes: {}, devices: {}, rates: {}, recoveryOperations: {}, supportTickets: {}, orders: {}, licenses: {},
+  };
+  const durable = {
+    storage: { get: async () => undefined, put: async () => {} },
+    blockConcurrencyWhile: async (callback: () => Promise<unknown>) => callback(),
+  };
+  const env = { HYPERDRIVE: { connectionString: "postgres://hyperdrive.test" }, USER_MANAGER: { fetch: async () => new Response("{}") } };
+  let args: unknown[] = [];
+  const api = new SafeFamState(
+    durable as never, env as never,
+    () => ({ get: async <T,>() => structuredClone(snapshot) as T, put: async () => {} }),
+    () => ({
+      listOwnedDevices: async () => [],
+      revokeOwnedDevice: async (...values: unknown[]) => {
+        args = values;
+        return { kind: "revoked" as const, revokedAt: "2026-12-31T12:00:00.000Z" };
+      },
+    }),
+  );
+  const response = await api.fetch(new Request("https://devicescope.test/api/v1/devices/" + deviceId + "/revoke", {
+    method: "POST", headers: { cookie: "ds_session=" + token, "x-requested-with": "devicescope" },
+  }));
+  assert.equal(response.status, 200);
+  assert.equal(args[0], ownerId);
+  assert.equal(args[1], deviceId);
+  assert.equal(typeof args[2], "string");
+  assert.equal((args[2] as string).length, 64);
+  const payload = await response.json() as { data: { revoked: boolean; replayed: boolean } };
+  assert.equal(payload.data.revoked, true);
+  assert.equal(payload.data.replayed, false);
 });
