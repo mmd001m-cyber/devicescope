@@ -17,6 +17,9 @@ async function main() {
   });
   assert.ok(user, 'imported account exists');
   assert.equal(user.passwordResetRequired, false);
+  const legacyResetUser = await prisma.user.findUnique({ where: { username: 'legacy_reset' } });
+  assert.ok(legacyResetUser, 'legacy account exists');
+  assert.equal(legacyResetUser.passwordResetRequired, true, 'legacy password reset requirement is preserved');
   assert.equal(user.sessions.length, 1);
   assert.equal(user.pairingCodes.length, 1);
   assert.equal(user.devices.length, 1);
