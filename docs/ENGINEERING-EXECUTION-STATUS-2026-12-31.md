@@ -440,3 +440,59 @@ https://github.com/mmd001m-cyber/devicescope/actions/runs/53015131316
 ---
 
 **تعهد گزارش‌دهی:** این سند وضعیت را در لحظه ثبت منعکس می‌کند. با هر commit، اجرای CI، تست staging یا تست دستگاه باید به‌روزرسانی شود. هیچ مرحله‌ای تا زمانی که معیار پذیرش آن با شواهد قابل بررسی پاس نشده، Done اعلام نمی‌شود.
+
+
+---
+
+## 12. ممیزی تکمیلی مهندس ارشد — 2026-12-31
+
+**Commit شاخه هنگام ممیزی:** `83dd09b59a85d552ff717806bf433f9f35799e42`  
+**مبنای مقایسه:** `main` در `49a85c12890f90fcacecaf0d7a9d03997d2329ea`  
+**وضعیت شاخه:** 172 commit جلوتر از main؛ صفر commit عقب‌تر. این مقایسه به معنی تأیید merge نیست.
+
+### 12.1 راستی‌آزمایی CI جاری
+
+Workflow `.github/workflows/phase2.yml` فعال است و Job از runner نوع `ubuntu-24.04` استفاده می‌کند.
+
+آخرین اجرای مربوط به commit جاری:
+- Run: `53021783498`
+- Event: `push`
+- زمان شروع: `2026-12-31T19:02:05Z`
+- نتیجه attempt اول: `failure`
+- Job: `verify`
+- Job ID در attempt دوم: `164180095145`
+- نتیجه retry attempt دوم: `failure`
+- در هر دو attempt مقدار steps برابر null و logs_url برابر null بوده است.
+- retry از طریق GitHub API پذیرفته شد، اما attempt دوم نیز پیش از تولید step/log شکست خورد.
+
+**نتیجه قابل اتکا:** هیچ‌یک از فرمان‌های تست Worker، PostgreSQL، Prisma، migration، seed، verify یا typecheck در این اجراها قابل اثبات نیستند؛ این شکست را نباید به تست یا کد محصول نسبت داد. علت دقیق تخصیص/آماده‌سازی runner از داده‌های در دسترس اثبات نشده و نیازمند بررسی Actions/Billing/Runner policy در تنظیمات حساب مالک یا پیگیری GitHub Support است.
+
+### 12.2 یافته‌های قطعی کد در حالت HYPERDRIVE
+
+بررسی مستقیم `cloudflare/safefam-api/src/index.ts` و repositoryهای PostgreSQL چند ناهماهنگی مهم بین snapshot سازگاری و جداول normalized را نشان داد:
+
+1. **Pairing هنوز snapshot-based است.** مسیرهای `POST /devices/pairing-code` و `POST /pairing` کد جفت‌سازی و دستگاه را در `db.pairCodes` و `db.devices` تغییر می‌دهند و با `saveState` در snapshot ذخیره می‌کنند؛ اما `GET /devices` در حالت HYPERDRIVE از جدول normalized `devices` می‌خواند. بنابراین دستگاه تازه pair شده الزاماً در فهرست normalized دیده نمی‌شود.
+2. **کنترل ظرفیت seat با منبع ناهماهنگ انجام می‌شود.** مسیر pairing تعداد دستگاه‌های مصرف‌کننده لایسنس را از `db.devices` در snapshot می‌شمارد، در حالی که بخشی از چرخه دستگاه در حالت HYPERDRIVE از جدول normalized استفاده می‌کند. کنترل ظرفیت باید در تراکنش PostgreSQL و با قفل/قید مناسب انجام شود.
+3. **لغو دستگاه در دو منبع اتمیک نیست.** مسیر `POST /devices/:id/revoke` در حالت HYPERDRIVE فقط `PostgresDeviceRepository.revokeOwnedDevice` را اجرا می‌کند و پیش از بازگشت، snapshot را به‌روزرسانی نمی‌کند. در مقابل، مسیرهای `agent/*` توکن را با جست‌وجوی `db.devices` در snapshot اعتبارسنجی می‌کنند. این جدایی می‌تواند باعث شود توکن در یکی از مسیرها باطل و در مسیر دیگر هنوز معتبر تلقی شود.
+4. **بخش‌هایی از چرخه دستگاه همچنان snapshot-based هستند.** مسیرهای permissions، sync status، usage report، emergency report، emergency start/stop، agent consent، agent sync و agent token authentication از `db.devices` و `saveState` استفاده می‌کنند؛ در حالی که فهرست و revoke دستگاه در حالت HYPERDRIVE به جدول normalized منتقل شده‌اند.
+5. **Users/sessions هنوز snapshot-based هستند.** `sessionUser` نشست و کاربر را از `db.sessions` و `db.users` در snapshot می‌خواند؛ مهاجرت کامل فاز C هنوز انجام نشده است.
+
+**تصمیم ایمنی:** تا تکمیل یکپارچه pairing، seat enforcement، agent authentication، revoke، consent، telemetry و گزارش‌های دستگاه، فعال‌سازی HYPERDRIVE برای ترافیک عملیاتی ممنوع بماند. dual-write ساده بین snapshot و PostgreSQL جایگزین تراکنش واحد و سازگاری منبع حقیقت نیست.
+
+### 12.3 پیکربندی و بازتولیدپذیری
+
+- فایل `cloudflare/safefam-api/wrangler.jsonc` در شاخه فعلی binding واقعی HYPERDRIVE ندارد؛ این وضعیت با عدم فعال‌سازی ناخواسته DB عملیاتی سازگار است.
+- فایل `backend/package-lock.json` در شاخه فعلی پیدا نشد. Workflow در نبود lockfile به `npm install` برمی‌گردد؛ برای buildهای تکرارپذیر باید lockfile معتبر تولید و commit شود و CI به `npm ci` تغییر کند.
+- این دو مورد هنوز با اجرای CI موفق تأیید نشده‌اند.
+
+### 12.4 ترتیب اصلاحی پس از این ممیزی
+
+1. رفع مانع runner و اجرای موفق workflow روی commit جاری؛ علت شکست باید از شواهد حساب/runner تعیین شود، نه با تغییر حدسی تست‌ها.
+2. تولید و commit کردن lockfile معتبر backend و تثبیت نصب CI.
+3. طراحی repository و تراکنش واحد برای pairing code consumption + device creation + license seat enforcement.
+4. انتقال agent token lookup، revoke و consent به منبع normalized واحد؛ افزودن تست replay، revoke و درخواست هم‌زمان.
+5. انتقال sync batches، telemetry، command acknowledgement و گزارش‌ها به PostgreSQL با idempotency و کنترل consent.
+6. انتقال users/sessions/recovery به PostgreSQL و آزمون expiry/revocation/tenant isolation.
+7. فقط پس از عبور تست‌ها، اجرای migration آزمایشی staging، reconciliation و rollback drill.
+
+**محدودیت اجرا:** در این نشست دسترسی shell محلی، Cloudflare account، PostgreSQL staging و دستگاه Android در دسترس نیست؛ بنابراین هیچ تست محلی، migration واقعی، deploy یا آزمون فیزیکی ادعا نمی‌شود. تمام یافته‌های بالا از محتوای فایل‌ها، Git refs و پاسخ‌های GitHub Actions API استخراج شده‌اند.
