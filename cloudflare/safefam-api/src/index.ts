@@ -1,4 +1,5 @@
 import { notifySupportChannels, type MessagingEnv } from "./integrations";
+import { PostgresStateStore } from "./postgres-state";
 
 interface DurableStorage {
   get<T>(key: string): Promise<T | undefined>;
@@ -13,6 +14,7 @@ interface Env extends MessagingEnv {
   LICENSE_SIGNING_SECRET?: string;
   REQUIRE_LICENSE_FOR_PAIRING?: string;
   ENABLE_STATE_EXPORT?: string;
+  HYPERDRIVE?: { connectionString: string };
   STATE: {
     idFromName(name: string): unknown;
     get(id: unknown): { fetch(request: Request): Promise<Response> };
@@ -38,6 +40,7 @@ const UPLOAD_GRACE_MS = 10 * 60 * 1000;
 const RETENTION_MS = 30 * 24 * 60 * 60 * 1000;
 
 class HttpError extends Error { constructor(public status: number, message: string) { super(message); } }
+class PersistenceError extends Error { constructor() { super("Persistent state unavailable"); this.name = "PersistenceError"; } }
 function response(data: unknown, status = 200, extra?: HeadersInit): Response {
   const headers = new Headers(JSON_HEADERS);
   if (extra) new Headers(extra).forEach((v, k) => headers.set(k, v));
@@ -130,8 +133,35 @@ export class SafeFamState {
   fetch(request: Request): Promise<Response> {
     return this.state.blockConcurrencyWhile(() => this.handle(request));
   }
+  private async loadState(): Promise<Store | undefined> {
+    if (this.env.HYPERDRIVE) {
+      return new PostgresStateStore(this.env.HYPERDRIVE.connectionString).get<Store>();
+    }
+    return this.state.storage.get<Store>("state");
+  }
+  private async saveState(db: Store): Promise<void> {
+    try {
+      if (this.env.HYPERDRIVE) {
+        await new PostgresStateStore(this.env.HYPERDRIVE.connectionString).put(db);
+      } else {
+        await this.saveState(db);
+      }
+    } catch (error) {
+      console.error("DeviceScope persistence failure", error instanceof Error ? error.message : String(error));
+      throw new PersistenceError();
+    }
+  }
   private async handle(request: Request): Promise<Response> {
-    let db = { ...structuredClone(EMPTY), ...((await this.state.storage.get<Store>("state")) ?? {}) };
+    let saved: Store | undefined;
+    try {
+      saved = await this.loadState();
+    } catch (error) {
+      console.error("DeviceScope state load failure", error instanceof Error ? error.message : String(error));
+      return errorResponse(503, "Persistent state unavailable");
+    }
+    if (this.env.HYPERDRIVE && !saved)
+      return errorResponse(503, "PostgreSQL state is not initialized; import the staging snapshot before enabling Hyperdrive");
+    let db = { ...structuredClone(EMPTY), ...(saved ?? {}) };
     db.recoveryOperations ??= {};
     db.supportTickets ??= {};
     db.orders ??= {};
@@ -146,7 +176,7 @@ export class SafeFamState {
       if (request.method === "GET" && path === "health") {
         const dependency = await userManager(this.env, "health", {});
         if (dependency.ok !== true) throw new HttpError(503, "User Manager unavailable");
-        return response({ ok: true, service: "safefam-staging", version: "0.2.0", userManager: true, timestamp: new Date().toISOString() });
+        return response({ ok: true, service: "safefam-staging", version: "0.2.0", userManager: true, persistence: this.env.HYPERDRIVE ? "postgresql_snapshot" : "durable_object", timestamp: new Date().toISOString() });
       }
       if (request.method === "POST" && path === "auth/register") {
         hit(db, "register:" + ip, 30, 60 * 60 * 1000);
@@ -718,7 +748,12 @@ export class SafeFamState {
       }
       throw new HttpError(404, "The requested API route does not exist.");
     } catch (e) {
-      if (e instanceof HttpError) { await this.state.storage.put("state", db); return errorResponse(e.status, e.message); }
+      if (e instanceof HttpError) {
+        try { await this.saveState(db); }
+        catch { return errorResponse(503, "Persistent state unavailable"); }
+        return errorResponse(e.status, e.message);
+      }
+      if (e instanceof PersistenceError) return errorResponse(503, "Persistent state unavailable");
       console.error("SafeFam API internal error", e instanceof Error ? { name: e.name, message: e.message } : String(e));
       return errorResponse(500, "Internal server error");
     }
