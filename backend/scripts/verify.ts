@@ -50,9 +50,11 @@ async function main() {
     await assert.rejects(recordConsentedLocation(prisma, event), ConsentRequiredError);
     console.log('OK  location denied without explicit consent');
 
+    const sameDecisionTime = new Date(Date.now() + 1000);
     const granted = await recordConsentDecision(prisma, {
       ownerUserId: user.id, deviceId: device.id, feature: 'location',
       granted: true, osPermissionGranted: true, noticeVersion: '1',
+      decidedAt: sameDecisionTime,
     });
     assert.equal(granted.effective, true);
     const first = await recordConsentedLocation(prisma, event);
@@ -65,8 +67,15 @@ async function main() {
     const revoked = await recordConsentDecision(prisma, {
       ownerUserId: user.id, deviceId: device.id, feature: 'location',
       granted: false, osPermissionGranted: true, noticeVersion: '1',
+      decidedAt: sameDecisionTime,
     });
     assert.equal(revoked.effective, false);
+    assert.ok(revoked.consent.decidedAt.getTime() > sameDecisionTime.getTime());
+    const latestConsent = await prisma.consentRecord.findFirstOrThrow({
+      where: { deviceId: device.id, feature: 'location' },
+      orderBy: { decidedAt: 'desc' },
+    });
+    assert.equal(latestConsent.granted, false);
     await assert.rejects(recordConsentedLocation(prisma, {
       ...event, clientEventId: randomUUID(), recordedAt: new Date(),
     }), ConsentRequiredError);
