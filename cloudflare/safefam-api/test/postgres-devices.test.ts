@@ -157,3 +157,49 @@ test("pairing transaction locks license before counting seats and inserts normal
   assert.ok(calls.some(sql => /INSERT INTO "devices"/.test(sql)));
   assert.equal(calls.at(-1), "COMMIT");
 });
+
+
+test("agent authentication loads only active device by token hash and maps persisted state", async () => {
+  let sql = "", values: unknown[] | undefined;
+  const repo = new PostgresDeviceRepository("postgres://test", () => ({
+    connect: async () => {},
+    query: async (query, params) => {
+      sql = query; values = params;
+      return { rows: [{
+        id: "22222222-2222-4222-8222-222222222222", user_id: ownerId, owner: "owner", name: "Phone",
+        model: "Model X", android_version: "14", token_hash: "b".repeat(64), demo: false, license_id: null,
+        demo_started_at: null, demo_ends_at: null, last_seen_at: new Date("2026-12-31T10:00:00.000Z"),
+        last_sync_at: null, revoked_at: null, emergency_mode: false, emergency_requested_at: null,
+        emergency_command_id: null, emergency_acknowledged_at: null, consents: { activity: { granted: true } },
+        records: [{ id: "event-1" }], seen_ids: ["event-1"], batches: ["batch-1"], sync_history: [],
+      }] };
+    },
+    end: async () => {},
+  }));
+  const device = await repo.getActiveAgentDevice("b".repeat(64));
+  assert.match(sql, /"token_hash"=\$1 AND "revoked_at" IS NULL/);
+  assert.deepEqual(values, ["b".repeat(64)]);
+  assert.equal(device?.id, "22222222-2222-4222-8222-222222222222");
+  assert.deepEqual(device?.seenIds, ["event-1"]);
+  assert.deepEqual(device?.consents, { activity: { granted: true } });
+});
+
+test("agent state update persists consent, telemetry and sync history as normalized device state", async () => {
+  let sql = "", values: unknown[] | undefined;
+  const repo = new PostgresDeviceRepository("postgres://test", () => ({
+    connect: async () => {},
+    query: async (query, params) => { sql = query; values = params; return { rows: [{ id: "22222222-2222-4222-8222-222222222222" }] }; },
+    end: async () => {},
+  }));
+  await repo.saveAgentDevice({
+    id: "22222222-2222-4222-8222-222222222222", tokenHash: "b".repeat(64), lastSeenAt: Date.now(),
+    consents: { activity: { granted: true } }, records: [{ id: "event-1" }], seenIds: ["event-1"],
+    batches: ["batch-1"], syncLogs: [{ status: "accepted", accepted: 1, rejected: 0, startedAt: 1, finishedAt: 2 }],
+  });
+  assert.match(sql, /UPDATE "devices" SET/);
+  assert.match(sql, /"sync_history"=\$16::jsonb/);
+  assert.equal(values?.[0], "22222222-2222-4222-8222-222222222222");
+  assert.equal(values?.[1], "b".repeat(64));
+  assert.equal(values?.[11], JSON.stringify({ activity: { granted: true } }));
+  assert.equal(values?.[15], JSON.stringify([{ status: "accepted", accepted: 1, rejected: 0, startedAt: 1, finishedAt: 2 }]));
+});
