@@ -553,3 +553,14 @@ Remaining work, in execution order:
 7. Only after all required checks are green and Staging is accepted, prepare a separately reviewed deployment plan. No Production activation is authorized by this work.
 
 The work branch remains the only target for these code changes. A failed runner allocation is not evidence that the implementation passes or fails its tests.
+
+
+## 2026-12-31 — CI runner allocation diagnostic
+
+- The Phase 2 workflow was temporarily tested with both `ubuntu-24.04` and `ubuntu-22.04` hosted runner labels.
+- Both attempts failed before a runner was assigned: GitHub reported `runner_id=0`, empty runner name, and no job steps.
+- The workflow runner label has been restored to the repository's original `ubuntu-24.04`; changing the OS label did not resolve the infrastructure failure and is not retained as a speculative workaround.
+- The latest run on the original runner label and the diagnostic run on Ubuntu 22.04 both failed before executing commands. Therefore no Worker tests, TypeScript checks, Prisma validation, migration, or database integration test has run in these attempts.
+- The CI workflow still has no committed `backend/package-lock.json`; its backend install step currently uses `npm install` fallback. A trustworthy lockfile cannot be generated in this session without a functioning Node/npm execution environment. Do not hand-author or guess transitive lockfile entries.
+- Review also confirms that authentication, session, recovery, rate-limit, support-ticket and parts of order/license handling still read/write the global Worker snapshot. The Prisma schema has normalized tables for these domains, but schema presence alone does not mean the Worker routes have been migrated. Hyperdrive must remain disabled for operational traffic.
+- Next gate is infrastructure recovery for Actions runner allocation. Once a runner actually starts, execute the existing workflow, fix concrete test/typecheck/migration failures from its logs, then add and run PostgreSQL integration tests for concurrent pairing, seat limits, replay/expiry and revocation races. Continue only on observed green results.
