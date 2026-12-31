@@ -30,6 +30,11 @@ test("authenticated device list uses normalized PostgreSQL repository in Hyperdr
     () => ({ get: async <T,>() => structuredClone(snapshot) as T, put: async () => {} }),
     () => ({
       revokeOwnedDevice: async () => ({ kind: "not_found" as const }),
+      issuePairingCode: async () => "issued" as const,
+      pairDevice: async () => ({ kind: "invalid_code" as const }),
+      getActiveAgentDevice: async () => undefined,
+      getOwnedDevice: async () => undefined,
+      saveAgentDevice: async () => {},
       listOwnedDevices: async (userId: string) => {
         queriedOwner = userId;
         return [{
@@ -75,7 +80,15 @@ test("normalized device list returns 503 when PostgreSQL read fails", async () =
     durable as never,
     env as never,
     () => ({ get: async <T,>() => structuredClone(snapshot) as T, put: async () => {} }),
-    () => ({ listOwnedDevices: async () => { throw new Error("database unavailable"); }, revokeOwnedDevice: async () => ({ kind: "not_found" as const }) }),
+    () => ({
+      listOwnedDevices: async () => { throw new Error("database unavailable"); },
+      revokeOwnedDevice: async () => ({ kind: "not_found" as const }),
+      issuePairingCode: async () => "issued" as const,
+      pairDevice: async () => ({ kind: "invalid_code" as const }),
+      getActiveAgentDevice: async () => undefined,
+      getOwnedDevice: async () => undefined,
+      saveAgentDevice: async () => {},
+    }),
   );
   const response = await api.fetch(new Request("https://devicescope.test/api/v1/devices", {
     headers: { cookie: `ds_session=${token}` },
@@ -104,6 +117,11 @@ test("device revocation route delegates owner and device ids to PostgreSQL", asy
     () => ({ get: async <T,>() => structuredClone(snapshot) as T, put: async () => {} }),
     () => ({
       listOwnedDevices: async () => [],
+      issuePairingCode: async () => "issued" as const,
+      pairDevice: async () => ({ kind: "invalid_code" as const }),
+      getActiveAgentDevice: async () => undefined,
+      getOwnedDevice: async () => undefined,
+      saveAgentDevice: async () => {},
       revokeOwnedDevice: async (...values: unknown[]) => {
         args = values;
         return { kind: "revoked" as const, revokedAt: "2026-12-31T12:00:00.000Z" };
