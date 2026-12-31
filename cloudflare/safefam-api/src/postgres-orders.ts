@@ -57,7 +57,7 @@ export class PostgresOrderRepository {
         planId: String(row.plan_id),
         seats: Number(row.seats),
         termDays: Number(row.term_days),
-        ...(row.amount_minor === null || row.amount_minor === undefined ? {} : { amountMinor: Number(row.amount_minor) }),
+        ...(row.amount_minor === null || row.amount_minor === undefined ? {} : (() => { const amount = Number(row.amount_minor); if (!Number.isSafeInteger(amount)) throw new Error("Order amount exceeds safe integer range"); return { amountMinor: amount }; })()),
         ...(row.currency === null || row.currency === undefined ? {} : { currency: String(row.currency) }),
         status: String(row.status),
         ...(row.payment_reference === null || row.payment_reference === undefined ? {} : { paymentReference: String(row.payment_reference) }),
