@@ -853,7 +853,7 @@ export class SafeFamState {
             }
           } else {
             db.devices[device!.id] = device!;
-            await persistDevice();
+            await this.saveState(db);
           }
         };
         hit(db, "device:" + device.id, 120, 60 * 1000);
