@@ -81,6 +81,7 @@ export class PostgresDeviceRepository {
         !/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(deviceId)) {
       throw new Error("Invalid owner or device id");
     }
+    if (!/^[0-9a-f]{64}$/i.test(replacementTokenHash)) throw new Error("Invalid replacement token hash");
     const client = this.createClient(this.connectionString);
     let connected = false;
     try {
@@ -95,7 +96,9 @@ export class PostgresDeviceRepository {
         [deviceId, ownerUserId],
       );
       if (!existing.rows[0]) return { kind: "not_found" };
-      return { kind: "replayed", revokedAt: asIso(existing.rows[0].revoked_at) ?? revokedAt.toISOString() };
+      const existingRevokedAt = asIso(existing.rows[0].revoked_at);
+      if (!existingRevokedAt) throw new Error("Device revocation state is inconsistent");
+      return { kind: "replayed", revokedAt: existingRevokedAt };
     } finally { if (connected) await client.end(); }
   }
 
