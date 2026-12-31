@@ -40,6 +40,7 @@ jobs:
         run: |
           node -e "for (const f of ['backend/package.json','backend/tsconfig.json']) JSON.parse(require('fs').readFileSync(f))"
           bash -n scripts/verify-phase2.sh
+          node --check web/app.js
           if git ls-files | grep -E '(^|/)\.env$'; then echo '.env must not be committed'; exit 1; fi
 
       - name: Compose config
