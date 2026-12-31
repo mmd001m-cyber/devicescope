@@ -316,3 +316,96 @@ NOT RUN به معنی PASS نیست. نتیجه CI فقط پس از مشاهده
 - cloudflare/safefam-api/src/index.ts — API احراز هویت و دستگاه.
 - cloudflare/user-manager/src/index.ts — سرویس کد بازیابی.
 - web/app.js و web/index.html — رابط وب.
+
+---
+
+## 2026-12-31 — گزارش تکمیلی فعالیت مهندسی، تغییرات و رخدادهای CI
+
+> دامنه: شاخه `work/devicescope-unified-backend-redesign`  
+> این بخش به تاریخچه موجود افزوده شده و جایگزین سوابق قبلی نیست. موارد «پیاده‌سازی‌شده» به معنی ثبت تغییر در شاخه کاری است؛ تا زمان اجرای تست موفق، به معنی تأیید عملیاتی نیست.
+
+### ۱. تغییرات پیاده‌سازی‌شده در این بازه
+
+در ادامه کار روی یکپارچه‌سازی وضعیت دستگاه‌ها و انتقال تدریجی از Worker snapshot به PostgreSQL normalized، تغییرات زیر در شاخه کاری ثبت شده‌اند:
+
+- افزودن عملیات repository و تراکنش PostgreSQL برای صدور pairing code و pair کردن دستگاه.
+- قفل‌گذاری ردیف مالک و pairing code هنگام عملیات حساس؛ جلوگیری از مصرف مجدد کد و جایگزینی کدهای استفاده‌نشده قبلی مالک.
+- انجام مصرف pairing code و ایجاد دستگاه در یک تراکنش؛ قفل‌گذاری لایسنس فعال انتخاب‌شده پیش از کنترل ظرفیت seat.
+- افزودن lookup دستگاه Agent بر اساس token hash و persistence نرمال‌شده برای consent، telemetry buffers، batch IDs، sync history، demo state، emergency state، last-seen و revocation.
+- انتقال مسیرهای Hyperdrive مربوط به صدور کد اتصال، pairing و احراز هویت/نوشتن وضعیت Agent به repository دستگاه PostgreSQL.
+- انتقال مسیرهای مالک‌محور permissions، emergency start/stop، emergency report، usage report و sync status به repository نرمال‌شده دستگاه.
+- اصلاح fallback ذخیره‌سازی Agent در حالت بدون Hyperdrive برای جلوگیری از فراخوانی بازگشتی؛ مسیر fallback اکنون از Worker snapshot موجود استفاده می‌کند.
+- افزودن compare-and-set fence بر مبنای token hash به به‌روزرسانی Agent؛ درخواست قدیمی که پیش از revoke احراز هویت شده باشد نمی‌تواند token چرخانده‌شده یا وضعیت revoked را بازنویسی کند.
+- اصلاح unpair کردن Agent تا نوشتن بر اساس token hash احراز‌شده اولیه انجام شود و token ذخیره‌شده rotate و دستگاه revoked شود.
+- اصلاح lookup دستگاه در محدوده مالک تا رکورد کامل، از جمله وضعیت revoked، بازگردانده شود.
+- جلوگیری از اجرای emergency start/stop مالک روی دستگاه revoked.
+- توسعه تست‌های repository و route wiring برای ترتیب تراکنش pairing، قفل seat، lookup و persistence Agent، token fencing، مالکیت دستگاه و احراز هویت normalized؛ test doubles نیز با interface گسترش‌یافته هماهنگ شدند.
+
+### ۲. مستندات و ممیزی‌های ثبت‌شده
+
+- ممیزی منبع Worker و ثبت فهرست وابستگی‌های باقیمانده به snapshot در بخش «Snapshot dependency inventory from current Worker source».
+- ثبت تصمیم معماری مبنی بر عدم فعال‌سازی عملیاتی Hyperdrive تا انتقال کامل منابع حقیقت و پوشش تست‌ها.
+- ثبت نبود `backend/package-lock.json` و نیاز به تولید lockfile واقعی با Node/npm و تغییر نصب CI به `npm ci`.
+- ثبت ترتیب مهاجرت دامنه‌های identity/session، recovery، rate limiting، order/license و support؛ حذف snapshot تنها پس از جست‌وجوی سراسری و تست.
+- ثبت نیاز به PostgreSQL integration tests برای pairing هم‌زمان، replay/expiry، seat exhaustion، demo reuse و raceهای revoke در برابر Agent write.
+
+### ۳. رخدادهای GitHub Actions و تشخیص مانع Runner
+
+Workflow مورد بررسی: `.github/workflows/phase2.yml` با نام `phase2-verify` و Runner درخواستی `ubuntu-24.04`.
+
+- اجرای ثبت‌شده روی commit `3fc3cba25e8928aa4a1f9b1b5118b74901028cd4`: run `53028620699`، شماره اجرا 606.
+- اجرای مجدد attempt 2 از طریق GitHub API پذیرفته شد؛ پاسخ پذیرش درخواست به معنی موفقیت Job نیست.
+- وضعیت نهایی run: `completed / failure`.
+- Job: `verify`، شناسه `164202921758`، زمان تقریبی اجرا از `20:00:59Z` تا `20:01:02Z`.
+- شواهد Job: `runner_id=0`، `runner_name=""`، `runner_group_id=0` و `steps=[]`.
+- endpoint مربوط به steps آرایه خالی برگرداند و لاگ Job نیز در دسترس نبود.
+- بنابراین این اجرا پیش از تخصیص hosted Runner متوقف شده است؛ هیچ فرمان تست، TypeScript، Prisma، migration یا integration در این run قابل اثبات نیست.
+- تغییر آزمایشی label از `ubuntu-24.04` به `ubuntu-22.04` در تلاش تشخیصی قبلی مشکل را حل نکرد و label اصلی بازگردانده شد.
+- این شواهد مشکل تخصیص/آماده‌سازی Runner را نشان می‌دهد، اما علت ریشه‌ای دقیق (Billing، spending limit، policy یا اختلال سرویس) را به تنهایی اثبات نمی‌کند.
+
+### ۴. بررسی صفحه Billing ارسالی مالک
+
+- تصویر ارسالی مالک، مبلغ مصرفی 11.52 دلار برای مخزن DeviceScope را نشان می‌داد.
+- تصویر مذکور جزئیات ردیف مصرف GitHub Actions، سقف هزینه، اعتبار باقیمانده یا محدودیت پرداخت را نشان نمی‌داد.
+- از این تصویر نمی‌توان نتیجه گرفت که سهمیه Actions تمام شده یا محدودیت Billing علت قطعی شکست Runner بوده است.
+- هیچ تغییری در بودجه، روش پرداخت یا تنظیمات Billing توسط این فعالیت انجام نشده است.
+- بررسی تنظیمات حساب و صفحه Actions settings مالک همچنان خارج از دسترسی مستقیم این نشست است.
+
+### ۵. وضعیت واقعی کارها در پایان این ثبت
+
+| مورد | وضعیت |
+|---|---|
+| تغییرات repository و routeهای دستگاه/Agent شرح‌داده‌شده در این گزارش | در شاخه کاری commit شده؛ اجرای CI تأیید نشده |
+| تست‌های جدید repository و route wiring | اضافه و commit شده؛ اجرا/Pass تأیید نشده |
+| آخرین تلاش بررسی‌شده phase2-verify | FAIL پیش از تخصیص Runner |
+| Worker unit tests و TypeScript typecheck در آخرین run | NOT EXECUTED / NOT VERIFIED |
+| PostgreSQL integration و concurrency tests | NOT RUN |
+| backend lockfile و تبدیل CI به npm ci | باقی‌مانده |
+| مهاجرت کامل users/sessions/recovery/rate limits/orders/support از snapshot | باقی‌مانده |
+| حذف کامل snapshot و تثبیت منبع حقیقت واحد | باقی‌مانده |
+| Hyperdrive عملیاتی | غیرفعال؛ فعال‌سازی زودهنگام ممنوع |
+| Staging migration/import/reconciliation/rollback | NOT RUN |
+| Web E2E و Android E2E | NOT RUN |
+| Production merge/deploy | انجام نشده و مجوز جداگانه لازم دارد |
+
+### ۶. رخدادها و تصمیم‌های ایمنی
+
+1. retry شدن workflow با موفقیت API پذیرفته شد، اما Job مجدداً پیش از Runner شکست خورد؛ «پذیرش retry» به اشتباه PASS تلقی نمی‌شود.
+2. از تغییر تصادفی Runner label یا دست‌کاری Billing به عنوان workaround خودداری شد.
+3. به دلیل نبود محیط Node/npm قابل اجرا، lockfile دست‌ساز یا حدسی تولید نشد.
+4. به دلیل وجود snapshot dependencies و نبود تست‌های integration، binding عملیاتی Hyperdrive فعال نشد.
+5. هیچ migration واقعی، deploy، merge به main یا تغییر Production انجام نشد.
+6. تا زمان رفع مانع Runner و مشاهده لاگ‌های واقعی، نتیجه تست‌های کد نامشخص باقی می‌ماند؛ شکست تخصیص Runner نه اثبات باگ برنامه است و نه اثبات سلامت برنامه.
+
+### ۷. دروازه‌های بعدی اجرا
+
+1. رفع و اثبات تخصیص Runner با یک Job جدید که `runner_id` معتبر و حداقل یک Step ثبت‌شده داشته باشد.
+2. اجرای کامل workflow و اصلاح خطاهای واقعی تست/typecheck از روی log.
+3. اجرای PostgreSQL integration و concurrency tests روی migration دقیق Prisma.
+4. تکمیل انتقال identity/session/recovery، rate limiting، orders/licenses و support به repositoryهای normalized.
+5. تولید lockfile معتبر و استفاده از `npm ci`.
+6. اجرای staging migration rehearsal، reconciliation و rollback drill.
+7. اجرای Web و Android E2E و بازبینی امنیتی نهایی.
+8. هرگونه merge به main، تغییر Production، Cloudflare secret/binding و فعال‌سازی عملیاتی فقط در مرحله جداگانه و با مجوز صریح مالک.
+
+**قاعده گزارش‌دهی:** وضعیت این بخش بر اساس commitها، فایل‌های شاخه و پاسخ‌های GitHub API ثبت شده است. هر تست فقط با مشاهده اجرای واقعی و نتیجه صریح آن PASS می‌شود؛ وجود تست در کد یا پذیرفته‌شدن درخواست اجرای مجدد، معیار قبولی نیست.
