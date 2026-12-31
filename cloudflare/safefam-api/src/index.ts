@@ -846,7 +846,7 @@ export class SafeFamState {
         if (!device) throw new HttpError(401, "Invalid device token");
         const persistDevice = async () => {
           if (this.env.HYPERDRIVE) {
-            try { await this.createDeviceRepository(this.env.HYPERDRIVE.connectionString).saveAgentDevice(device as DeviceRecord); }
+            try { await this.createDeviceRepository(this.env.HYPERDRIVE.connectionString).saveAgentDevice(device as unknown as Record<string, any>); }
             catch (error) {
               console.error("Normalized PostgreSQL agent state update failed", error instanceof Error ? error.message : String(error));
               throw new PersistenceError();
@@ -1026,7 +1026,7 @@ export class SafeFamState {
   }
   private async persistOwnedDevice(db: Store, device: DeviceRecord): Promise<void> {
     if (this.env.HYPERDRIVE) {
-      try { await this.createDeviceRepository(this.env.HYPERDRIVE.connectionString).saveAgentDevice(device); }
+      try { await this.createDeviceRepository(this.env.HYPERDRIVE.connectionString).saveAgentDevice(device as unknown as Record<string, any>); }
       catch (error) {
         console.error("Normalized PostgreSQL owner device update failed", error instanceof Error ? error.message : String(error));
         throw new PersistenceError();
