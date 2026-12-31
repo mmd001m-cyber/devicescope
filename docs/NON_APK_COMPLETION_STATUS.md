@@ -67,10 +67,12 @@
 
 ## آخرین آزمون ثبت‌شده
 
-- Workflow: `52997926629`
+- Workflow: `52999155176`
 - نتیجه: موفق
-- شامل: تست Worker، اعتبارسنجی Prisma، migration روی PostgreSQL موقت، seed تکرارپذیر، verify و TypeScript typecheck.
-- اجرای CI فایل APK آزمایشی را نیز ساخت، اما تحویل/انتشار APK در دامنه این مرحله نیست.
+- موارد اجراشده: بررسی پیکربندی و syntax پنل، آزمون‌های Worker، تنظیم Docker Compose، راه‌اندازی PostgreSQL موقت، اعتبارسنجی و تولید Prisma Client، migration، اجرای دوباره Seed بدون داده تکراری، آزمون verify و TypeScript typecheck.
+- آزمون‌های امنیتی جدید شامل جداسازی tenant، الزام نشست معتبر، محافظت API مدیر، الزام header درخواست و رضایت/idempotency رویداد SOS آزمایشی در مرحله Worker اجرا شدند.
+- ساخت APK از این Workflow حذف شده و خارج از دامنه این مرحله است.
+
 
 ## دروازه انتشار
 
