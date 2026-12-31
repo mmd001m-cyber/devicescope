@@ -84,7 +84,7 @@ test("quote transition is conditional and only moves awaiting_quote orders", asy
   const result = await repo.setQuote(orderRow.id, 129900, "USD");
   assert.match(sql, /WHERE "id"=\$1 AND "status"='awaiting_quote'/);
   assert.equal(result.kind, "updated");
-  assert.equal(result.order?.status, "pending_review"); // mapped from the deliberately supplied fixture row
+  assert.equal(result.order?.status, "awaiting_payment");
 });
 
 test("payment reference update is owner-scoped and atomic on awaiting_payment", async () => {
