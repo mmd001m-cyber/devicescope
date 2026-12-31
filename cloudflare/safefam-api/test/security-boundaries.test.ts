@@ -168,3 +168,35 @@ test("owner device revocation clears consent and invalidates the old agent token
   }));
   assert.equal(oldToken.status, 401);
 });
+
+test("state export is disabled by default and requires the admin token when enabled", async () => {
+  const disabled = fixture();
+  const disabledResponse = await disabled.api.fetch(new Request("https://devicescope.test/api/v1/admin/export-state"));
+  assert.equal(disabledResponse.status, 404);
+
+  const enabled = fixture({ ENABLE_STATE_EXPORT: "true", ADMIN_API_TOKEN: "staging-export-secret" });
+  const unauthorized = await enabled.api.fetch(new Request("https://devicescope.test/api/v1/admin/export-state"));
+  assert.equal(unauthorized.status, 401);
+
+  const exported = await enabled.api.fetch(new Request("https://devicescope.test/api/v1/admin/export-state", {
+    headers: { "x-admin-token": "staging-export-secret" },
+  }));
+  assert.equal(exported.status, 200);
+  const snapshot = await exported.json() as { format: string; users: Record<string, unknown>; recoveryOperations: Record<string, unknown> };
+  assert.equal(snapshot.format, "devicescope-worker-state-v1");
+  assert.ok(snapshot.users.owner);
+  assert.deepEqual(snapshot.recoveryOperations, {});
+});
+
+test("state export refuses to copy short-lived plaintext recovery credentials", async () => {
+  const enabled = fixture({ ENABLE_STATE_EXPORT: "true", ADMIN_API_TOKEN: "staging-export-secret" });
+  enabled.store.recoveryOperations["123e4567-e89b-42d3-a456-426614174000"] = {
+    userId: enabled.store.users.owner.id, username: "owner", passwordFingerprint: "a".repeat(64),
+    recoveryCodeFingerprint: "b".repeat(64), recoveryCodes: ["c".repeat(64)],
+    status: "finalized", createdAt: Date.now(),
+  };
+  const response = await enabled.api.fetch(new Request("https://devicescope.test/api/v1/admin/export-state", {
+    headers: { "x-admin-token": "staging-export-secret" },
+  }));
+  assert.equal(response.status, 409);
+});
