@@ -24,7 +24,7 @@ interface DeviceRepository {
   pairDevice(input: { codeHash: string; id: string; tokenHash: string; name: string; model: string; androidVersion: string; now: Date; requireLicense: boolean }): Promise<{ kind: "paired" | "invalid_code" | "demo_used" | "license_required" | "seats_full"; owner?: string; demo?: boolean }>;
   getActiveAgentDevice(tokenHash: string): Promise<Record<string, unknown> | undefined>;
   getOwnedDevice(ownerUserId: string, deviceId: string): Promise<Record<string, unknown> | undefined>;
-  saveAgentDevice(device: Record<string, any>): Promise<void>;
+  saveAgentDevice(device: Record<string, any>, expectedTokenHash?: string): Promise<void>;
 }
 type DeviceRepositoryFactory = (connectionString: string) => DeviceRepository;
 interface LicenseRepository { listOwnedLicenses(ownerUserId: string): Promise<unknown[]> }
@@ -831,6 +831,7 @@ export class SafeFamState {
       if (path.startsWith("agent/")) {
         const token = bearerToken(request); if (!token) throw new HttpError(401, "Device authentication required");
         const tokenHash = await digest(token);
+        const authenticatedTokenHash = tokenHash;
         let device: DeviceRecord | undefined;
         if (this.env.HYPERDRIVE) {
           try {
@@ -846,7 +847,7 @@ export class SafeFamState {
         if (!device) throw new HttpError(401, "Invalid device token");
         const persistDevice = async () => {
           if (this.env.HYPERDRIVE) {
-            try { await this.createDeviceRepository(this.env.HYPERDRIVE.connectionString).saveAgentDevice(device as unknown as Record<string, any>); }
+            try { await this.createDeviceRepository(this.env.HYPERDRIVE.connectionString).saveAgentDevice(device as unknown as Record<string, any>, authenticatedTokenHash); }
             catch (error) {
               console.error("Normalized PostgreSQL agent state update failed", error instanceof Error ? error.message : String(error));
               throw new PersistenceError();
