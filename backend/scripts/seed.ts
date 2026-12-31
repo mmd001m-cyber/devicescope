@@ -14,7 +14,7 @@ async function main() {
   const user = await prisma.user.upsert({
     where: { username: 'demo_devicescope' },
     update: {},
-    create: { username: 'demo_devicescope', email: 'demo@devicescope.test', passwordSalt: '', passwordHash: '!login-disabled' },
+    create: { username: 'demo_devicescope', email: 'demo@devicescope.test', passwordSalt: '', passwordHash: '!login-disabled', passwordResetRequired: true },
   });
   const deviceId = uid('demo-device');
   await prisma.device.upsert({
