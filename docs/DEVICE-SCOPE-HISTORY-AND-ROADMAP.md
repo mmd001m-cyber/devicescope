@@ -1222,3 +1222,21 @@ harden authentication and add consent-gated android device agent`: 1
 **نکات پیگیری:** ENVIRONMENT در wrangler vars به‌عنوان staging پیش‌فرض تعریف شده است؛ این تنظیم به‌تنهایی تضمین نمی‌کند محیط production هرگز staging تلقی نشود، بنابراین deployment configuration و overrideهای محیطی باید مستقل بررسی شوند. import اکنون خالی بودن جداول بیشتری را بررسی می‌کند، اما صحت کامل جدول‌های شمارش‌شده باید با schema و هر جدول جدید در آینده همگام بماند. fixture حفظ passwordResetRequired را نشان می‌دهد، ولی اجرای موفق import/verify در CI جداگانه لازم است.
 
 **پوشش به‌روز:** ۵۵ commit یکتا از تاریخچه فعلی ۳۴۶ commitی دارای بررسی مستقیم فایل/patch هستند؛ ۲۹۱ commit دیگر باقی مانده‌اند. شاخه هدف همچنان `work/devicescope-unified-backend-redesign` است.
+
+
+## 22. ممیزی مستقیم فایل‌ها و patch — batch دهم
+
+۶ commit دیگر در لایه runbook، import و کنترل کیفیت Worker بررسی شد:
+
+| Commit | فایل | یافته مستند از diff |
+|---|---|---|
+| `63d70e3d7e1c` | `docs/NON_APK_COMPLETION_STATUS.md` | وضعیت آخرین run CI را از 53003839856 به 53003919187 به‌روزرسانی کرد؛ در هر دو مورد runner تخصیص نیافته و step/log ایجاد نشده بود. |
+| `3828ac869b3e` | `docs/STAGING-STATE-MIGRATION-RUNBOOK.md` | بخش فعال‌سازی Hyperdrive جابه‌جا شد تا ابتدا dry-run/import و سپس اتصال staging انجام شود؛ متن نهایی روشن می‌کند تا قبل از binding واقعی Hyperdrive، Worker همچنان از Durable Object به‌عنوان منبع state استفاده می‌کند. |
+| `2e37a9a3d0b6` | `docs/NON_APK_COMPLETION_STATUS.md` | نسخه pg حداقل 8.16.3 و وجود تست‌های واحد checksum/fail-closed را مستند کرد؛ در همان سند تصریح شده Hyperdrive واقعی هنوز ساخته و به پیکربندی اضافه نشده است. |
+| `4f8780900248` | `.github/workflows/phase2.yml` | مرحله CI پس از npm test، اجرای npm run typecheck را نیز اضافه کرد؛ اجرای واقعی این مرحله در runهای بعدی به دلیل عدم تخصیص runner اثبات نشد. |
+| `d67671fe347c` | `cloudflare/safefam-api/tsconfig.json` | TypeScript با strict=true، noEmit، ES2022، moduleResolution Bundler و پوشش src/test پیکربندی شد؛ فایل types به Node محدود شده است. |
+| `47d0822347ab` | `cloudflare/safefam-api/package.json` | TypeScript و @types/node به devDependencies و اسکریپت typecheck به package scripts اضافه شد؛ تست با tsx باقی ماند. |
+
+**نکات پیگیری:** افزودن typecheck به workflow کیفیت gate را بهتر می‌کند، اما بدون runner تخصیص‌یافته هیچ نتیجه‌ای برای آن وجود ندارد. همچنین در این مقطع npm install به‌جای npm ci در workflow استفاده می‌شود؛ برای buildهای تکرارپذیر باید وجود و نگهداری lockfile و استفاده از نصب مبتنی بر lockfile بررسی شود. runbook صریحاً از فعال‌سازی production یا cutover بدون staging واقعی منع می‌کند.
+
+**پوشش به‌روز:** ۵۵ commit یکتا از تاریخچه ۳۴۶ commitی فعلی دارای بررسی مستقیم فایل/patch هستند؛ ۲۹۱ commit دیگر باقی مانده‌اند.
