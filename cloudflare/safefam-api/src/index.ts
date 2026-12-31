@@ -625,7 +625,11 @@ export class SafeFamState {
             const timeAllowed = at !== null && (device.demo
               ? at >= start && at <= end && uploadOpen
               : at >= Date.now() - RETENTION_MS && at <= Date.now() + 5 * 60 * 1000);
-            if (!validUuid(id) || !timeAllowed || !uploadOpen || device.consents[feature]?.granted !== true) { rejected++; return; }
+            const consent = device.consents[feature];
+            // Reject queued/offline records captured before the latest on-device grant.
+            // A later re-grant must never authorize historical data from a revoked period.
+            if (!validUuid(id) || !timeAllowed || !uploadOpen || consent?.granted !== true ||
+                typeof consent.decidedAt !== "number" || at === null || at < consent.decidedAt) { rejected++; return; }
             if (device.seenIds.includes(id)) { duplicates++; return; }
             if (kind === "location") {
               if (device.emergencyMode !== true ||
