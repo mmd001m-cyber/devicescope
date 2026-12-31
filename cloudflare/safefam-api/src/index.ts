@@ -9,6 +9,12 @@ interface DurableState {
   storage: DurableStorage;
   blockConcurrencyWhile<T>(callback: () => Promise<T>): Promise<T>;
 }
+interface StateSnapshotStore {
+  get<T>(): Promise<T | undefined>;
+  put(state: unknown): Promise<void>;
+}
+type StateSnapshotStoreFactory = (connectionString: string) => StateSnapshotStore;
+
 interface Env extends MessagingEnv {
   ADMIN_API_TOKEN?: string;
   LICENSE_SIGNING_SECRET?: string;
@@ -129,20 +135,24 @@ async function signLicenseId(id: string, secret: string): Promise<string> {
 }
 
 export class SafeFamState {
-  constructor(private state: DurableState, private env: Env) {}
+  constructor(
+    private state: DurableState,
+    private env: Env,
+    private createPostgresStore: StateSnapshotStoreFactory = (connectionString) => new PostgresStateStore(connectionString),
+  ) {}
   fetch(request: Request): Promise<Response> {
     return this.state.blockConcurrencyWhile(() => this.handle(request));
   }
   private async loadState(): Promise<Store | undefined> {
     if (this.env.HYPERDRIVE) {
-      return new PostgresStateStore(this.env.HYPERDRIVE.connectionString).get<Store>();
+      return this.createPostgresStore(this.env.HYPERDRIVE.connectionString).get<Store>();
     }
     return this.state.storage.get<Store>("state");
   }
   private async saveState(db: Store): Promise<void> {
     try {
       if (this.env.HYPERDRIVE) {
-        await new PostgresStateStore(this.env.HYPERDRIVE.connectionString).put(db);
+        await this.createPostgresStore(this.env.HYPERDRIVE.connectionString).put(db);
       } else {
         await this.state.storage.put("state", db);
       }
