@@ -30,10 +30,14 @@ test("authenticated order list uses normalized PostgreSQL repository", async () 
     () => ({ get: async <T,>() => structuredClone(snapshot) as T, put: async () => {} }),
     () => ({ listOwnedDevices: async () => [] }),
     () => ({ listOwnedLicenses: async () => [] }),
-    () => ({ listOwnedOrders: async (userId: string) => {
-      queriedOwner = userId;
-      return [{ id: "22222222-2222-4222-8222-222222222222", planId: "professional", status: "pending_review" }];
-    } }),
+    () => ({
+      listOwnedOrders: async (userId: string) => {
+        queriedOwner = userId;
+        return [{ id: "22222222-2222-4222-8222-222222222222", planId: "professional", status: "pending_review" }];
+      },
+      createOrder: async () => ({}), setQuote: async () => ({ kind: "not_found" as const }),
+      submitPaymentReference: async () => ({ kind: "not_found" as const }),
+    }),
   );
   const response = await api.fetch(new Request("https://devicescope.test/api/v1/orders", {
     headers: { cookie: `ds_session=${token}` },
@@ -67,7 +71,11 @@ test("normalized order list fails closed when PostgreSQL is unavailable", async 
     () => ({ get: async <T,>() => structuredClone(snapshot) as T, put: async () => {} }),
     () => ({ listOwnedDevices: async () => [] }),
     () => ({ listOwnedLicenses: async () => [] }),
-    () => ({ listOwnedOrders: async () => { throw new Error("database unavailable"); } }),
+    () => ({
+      listOwnedOrders: async () => { throw new Error("database unavailable"); },
+      createOrder: async () => ({}), setQuote: async () => ({ kind: "not_found" as const }),
+      submitPaymentReference: async () => ({ kind: "not_found" as const }),
+    }),
   );
   const response = await api.fetch(new Request("https://devicescope.test/api/v1/orders", {
     headers: { cookie: `ds_session=${token}` },
