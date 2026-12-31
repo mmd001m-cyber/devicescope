@@ -98,7 +98,6 @@ CREATE TABLE "rate_limit_buckets" (
   CONSTRAINT "rate_limit_buckets_pkey" PRIMARY KEY ("key")
 );
 
-CREATE UNIQUE INDEX "orders_license_id_placeholder" ON "orders"("id");
 CREATE UNIQUE INDEX "licenses_order_id_key" ON "licenses"("order_id");
 CREATE INDEX "orders_user_id_created_at_idx" ON "orders"("user_id", "created_at" DESC);
 CREATE INDEX "orders_status_created_at_idx" ON "orders"("status", "created_at");
