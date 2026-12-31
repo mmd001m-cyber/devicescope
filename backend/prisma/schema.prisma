@@ -307,3 +307,11 @@ model RateLimitBucket {
   @@index([updatedAt])
   @@map("rate_limit_buckets")
 }
+
+model WorkerStateSnapshot {
+  id        String   @id
+  state     Json
+  checksum  String   @db.Char(64)
+  updatedAt DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
+  @@map("worker_state_snapshots")
+}
