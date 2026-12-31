@@ -36,7 +36,9 @@ class AgentWorker(context: Context, params: WorkerParameters) : CoroutineWorker(
                 return Result.success()
             }
             val settings = Api.request("agent/settings", token = token)
-            if (!settings.optBoolean("activityEnabled", false)) prefs.edit().putBoolean("activity_consent", false).apply()
+            if (!settings.optBoolean("activityEnabled", false)) {
+                prefs.edit().putBoolean("activity_consent", false).remove("pending_usage_batch").apply()
+            }
             val fineLocation = applicationContext.checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED
             val coarseLocation = applicationContext.checkSelfPermission(Manifest.permission.ACCESS_COARSE_LOCATION) == PackageManager.PERMISSION_GRANTED
             val notificationsAllowed = Build.VERSION.SDK_INT < 33 ||
@@ -60,7 +62,7 @@ class AgentWorker(context: Context, params: WorkerParameters) : CoroutineWorker(
                 Api.request("agent/consent", "POST", token, JSONObject()
                     .put("feature", "activity").put("granted", false)
                     .put("noticeVersion", "2026-12-30").put("source", "on_device"))
-                prefs.edit().putBoolean("activity_consent", false).apply()
+                prefs.edit().putBoolean("activity_consent", false).remove("pending_usage_batch").apply()
             }
             pollCommands(token)
             if (prefs.getBoolean("activity_consent", false) && UsageAccess.granted(applicationContext)) syncUsage(token, prefs)
