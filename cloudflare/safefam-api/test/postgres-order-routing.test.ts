@@ -40,6 +40,8 @@ test("authenticated order list uses normalized PostgreSQL repository", async () 
       approveOrder: async () => ({ kind: "not_found" as const }),
       rejectOrder: async () => ({ kind: "not_found" as const }),
       redeemLicense: async () => ({ redeemed: false }),
+      listAllOrders: async () => [],
+      findActiveRedeemedLicense: async () => undefined,
     }),
   );
   const response = await api.fetch(new Request("https://devicescope.test/api/v1/orders", {
@@ -81,6 +83,8 @@ test("normalized order list fails closed when PostgreSQL is unavailable", async 
       approveOrder: async () => ({ kind: "not_found" as const }),
       rejectOrder: async () => ({ kind: "not_found" as const }),
       redeemLicense: async () => ({ redeemed: false }),
+      listAllOrders: async () => [],
+      findActiveRedeemedLicense: async () => undefined,
     }),
   );
   const response = await api.fetch(new Request("https://devicescope.test/api/v1/orders", {
@@ -119,6 +123,8 @@ test("payment reference route uses owner-scoped PostgreSQL write and reports ide
       approveOrder: async () => ({ kind: "not_found" as const }),
       rejectOrder: async () => ({ kind: "not_found" as const }),
       redeemLicense: async () => ({ redeemed: false }),
+      listAllOrders: async () => [],
+      findActiveRedeemedLicense: async () => undefined,
       submitPaymentReference: async (owner: string, order: string, reference: string) => {
         submitted = { owner, order, reference };
         return { kind: "replayed" as const, order: {
