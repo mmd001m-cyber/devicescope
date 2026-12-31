@@ -28,6 +28,7 @@ interface OrderRepository {
   submitPaymentReference(ownerUserId: string, orderId: string, reference: string): Promise<{ kind: "submitted" | "replayed" | "not_found" | "conflict"; order?: Record<string, unknown> }>;
   approveOrder(input: { orderId: string; licenseId: string; issuedAt: Date }): Promise<{ kind: "approved" | "replayed" | "not_found" | "conflict"; licenseId?: string }>;
   rejectOrder(orderId: string): Promise<{ kind: "rejected" | "not_found" | "conflict" }>;
+  redeemLicense(ownerUserId: string, licenseId: string, redeemedAt: Date): Promise<{ redeemed: boolean; seats?: number; expiresAt?: string }>;
 }
 type OrderRepositoryFactory = (connectionString: string) => OrderRepository;
 
@@ -445,11 +446,25 @@ export class SafeFamState {
         if (typeof b.code !== "string" || !/^([0-9a-f-]{36})\.([0-9a-f]{64})$/i.test(b.code))
           throw new HttpError(400, "Invalid license code");
         const [id, signature] = b.code.split(".");
-        const license = db.licenses[id];
-        if (!license || license.userId !== user.id || !this.env.LICENSE_SIGNING_SECRET)
+        if (!this.env.LICENSE_SIGNING_SECRET)
           throw new HttpError(401, "Invalid license code for this account");
         const expected = await signLicenseId(id, this.env.LICENSE_SIGNING_SECRET);
-        if (!constantEqual(encoder.encode(signature.toLowerCase()), encoder.encode(expected)) || license.expiresAt <= Date.now())
+        if (!constantEqual(encoder.encode(signature.toLowerCase()), encoder.encode(expected)))
+          throw new HttpError(401, "Invalid or expired license code");
+        if (this.env.HYPERDRIVE) {
+          try {
+            const result = await this.createOrderRepository(this.env.HYPERDRIVE.connectionString)
+              .redeemLicense(user.id, id, new Date());
+            if (!result.redeemed) throw new HttpError(401, "Invalid or expired license code");
+            return response({ redeemed: true, licenseId: id, seats: result.seats, expiresAt: result.expiresAt });
+          } catch (error) {
+            if (error instanceof HttpError) throw error;
+            console.error("Normalized PostgreSQL license redemption failed", error instanceof Error ? error.message : String(error));
+            throw new PersistenceError();
+          }
+        }
+        const license = db.licenses[id];
+        if (!license || license.userId !== user.id || license.expiresAt <= Date.now())
           throw new HttpError(401, "Invalid or expired license code");
         if (license.redeemedByUserId && license.redeemedByUserId !== user.id) throw new HttpError(409, "License is already bound to another account");
         license.redeemedAt ??= Date.now();
