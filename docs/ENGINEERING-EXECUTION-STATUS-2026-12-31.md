@@ -523,3 +523,33 @@ Next engineering gate:
 2. Add integration tests for concurrent pairing, code replay, license seat exhaustion, revoke-vs-agent-auth races, and consent revocation.
 3. Restore a functioning Actions runner and require a green workflow before any staging cutover.
 4. Only then proceed with separately authorized staging migration and deployment.
+
+
+## 2026-12-31 — Follow-up hardening and verification gate
+
+Follow-up review of the implementation found and corrected additional issues before considering the stage complete:
+
+- Fixed a recursive call in the non-Hyperdrive Agent persistence fallback; it now writes through the existing Worker state snapshot path.
+- Added a token-hash compare-and-set fence to normalized Agent updates. An in-flight Agent request authenticated before owner revocation can no longer overwrite the rotated token or clear the revocation state; the stale update fails closed.
+- Updated Agent unpair to persist against the originally authenticated token hash while rotating the stored token and marking the device revoked.
+- Changed owner-scoped device lookup to return the complete normalized device record, including revoked state, rather than looking it up through the active-Agent-only query.
+- Prevented owner emergency start/stop actions against revoked devices.
+- Expanded repository tests for owner lookup, token fencing, pairing route wiring and normalized Agent authentication; updated repository test doubles for the expanded interface.
+
+Verification remains blocked, not passed:
+
+- GitHub Actions runs on the work branch continue to terminate with `runner_id=0`, no runner name and an empty steps array. No TypeScript check or test command has executed in those runs.
+- The tests added in this stage are committed but **unexecuted**. Do not treat source-level inspection or test presence as a passing test result.
+- No local shell, disposable PostgreSQL instance or Staging database is available in this session. SQL behavior, real concurrency and migration compatibility remain unverified.
+
+Remaining work, in execution order:
+
+1. Restore a functioning CI runner; then run Worker unit tests and TypeScript typecheck, fix all failures, and repeat until green.
+2. Run PostgreSQL integration tests against the exact Prisma migration, including concurrent same-code redemption, concurrent seat allocation, expired/replayed codes, demo reuse, and revoke-vs-agent-write races.
+3. Review and migrate the remaining application state boundary: normalized users/sessions/recovery, rate limiting, support/admin state, and any remaining Worker snapshot dependencies. Keep HYPERDRIVE operationally disabled until this is complete.
+4. Replace JSON-array telemetry persistence with normalized, idempotent event/batch storage where required by the product contract; validate consent revocation and retention semantics.
+5. Produce and commit a reproducible backend dependency lockfile, then change CI installation to `npm ci`.
+6. Complete Staging migration rehearsal, import reconciliation, rollback drill, Web E2E and Android E2E.
+7. Only after all required checks are green and Staging is accepted, prepare a separately reviewed deployment plan. No Production activation is authorized by this work.
+
+The work branch remains the only target for these code changes. A failed runner allocation is not evidence that the implementation passes or fails its tests.
