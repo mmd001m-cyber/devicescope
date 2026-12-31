@@ -174,7 +174,13 @@ test("state export is disabled by default and requires the admin token when enab
   const disabledResponse = await disabled.api.fetch(new Request("https://devicescope.test/api/v1/admin/export-state"));
   assert.equal(disabledResponse.status, 404);
 
-  const enabled = fixture({ ENABLE_STATE_EXPORT: "true", ADMIN_API_TOKEN: "staging-export-secret" });
+  const production = fixture({ ENVIRONMENT: "production", ENABLE_STATE_EXPORT: "true", ADMIN_API_TOKEN: "staging-export-secret" });
+  const productionResponse = await production.api.fetch(new Request("https://devicescope.test/api/v1/admin/export-state", {
+    headers: { "x-admin-token": "staging-export-secret" },
+  }));
+  assert.equal(productionResponse.status, 404);
+
+  const enabled = fixture({ ENVIRONMENT: "staging", ENABLE_STATE_EXPORT: "true", ADMIN_API_TOKEN: "staging-export-secret" });
   const unauthorized = await enabled.api.fetch(new Request("https://devicescope.test/api/v1/admin/export-state"));
   assert.equal(unauthorized.status, 401);
 
@@ -189,7 +195,7 @@ test("state export is disabled by default and requires the admin token when enab
 });
 
 test("state export refuses to copy short-lived plaintext recovery credentials", async () => {
-  const enabled = fixture({ ENABLE_STATE_EXPORT: "true", ADMIN_API_TOKEN: "staging-export-secret" });
+  const enabled = fixture({ ENVIRONMENT: "staging", ENABLE_STATE_EXPORT: "true", ADMIN_API_TOKEN: "staging-export-secret" });
   enabled.store.recoveryOperations["123e4567-e89b-42d3-a456-426614174000"] = {
     userId: enabled.store.users.owner.id, username: "owner", passwordFingerprint: "a".repeat(64),
     recoveryCodeFingerprint: "b".repeat(64), recoveryCodes: ["c".repeat(64)],
