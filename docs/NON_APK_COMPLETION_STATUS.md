@@ -56,8 +56,8 @@
 
 این موارد نباید به‌عنوان قابلیت تحویل‌شده یا آماده تولید معرفی شوند:
 
-1. **اتصال Worker به PostgreSQL عملیاتی:** API فعال هنوز از Durable Object مرکزی و state JSON استفاده می‌کند. Prisma و PostgreSQL در CI و لایه سرویس آزمایشی آماده‌اند، اما Worker به Hyperdrive/اتصال PostgreSQL واقعی متصل نشده است.
-2. **مهاجرت داده:** ابزار export/import، dry-run، تطبیق checksum و rollback برای انتقال state موجود به PostgreSQL هنوز تکمیل نشده‌اند.
+1. **اتصال Worker به PostgreSQL عملیاتی:** API فعال هنوز از Durable Object مرکزی و state JSON استفاده می‌کند. مدل Prisma اکنون با حساب username/salt، نشست‌ها، جفت‌سازی، دستگاه، سفارش، لایسنس و پشتیبانی هم‌تراز شده و migration نسخه‌دار دارد؛ Worker هنوز به Hyperdrive/اتصال PostgreSQL واقعی متصل نشده است.
+2. **مهاجرت داده:** ابزار import از snapshot با dry-run، checksum، بررسی ارجاعات و تراکنش اتمیک اضافه شده است. export کنترل‌شده از Durable Object، اجرای واقعی staging، تطبیق checksum پس از import، backup/restore و rollback هنوز باقی مانده‌اند.
 3. **تنظیمات Cloudflare:** شناسه Hyperdrive، آدرس دیتابیس، bindingها و Secrets باید از حساب مالک دریافت و در محیط staging تنظیم شوند. هیچ شناسه یا secret نباید حدس زده شود.
 4. **مدیریت مدیران:** API مدیریتی وجود دارد، اما پنل امن مدیر با نقش‌ها، MFA و audit کامل هنوز ساخته نشده است.
 5. **Passkey/WebAuthn:** پیاده‌سازی ثبت challenge، اعتبارسنجی attestation/assertion، ذخیره credential و ابطال credential باقی مانده است.
@@ -72,7 +72,7 @@
 - نتیجه: موفق
 - موارد اجراشده: بررسی پیکربندی و syntax پنل، آزمون‌های Worker، تنظیم Docker Compose، راه‌اندازی PostgreSQL موقت، اعتبارسنجی و تولید Prisma Client، migration، اجرای دوباره Seed بدون داده تکراری، آزمون verify و TypeScript typecheck.
 - آزمون‌های امنیتی Worker شامل جداسازی tenant، الزام نشست معتبر، محافظت API مدیر، الزام header درخواست و رضایت/idempotency رویداد SOS آزمایشی در CI موفق اجرا شده‌اند. آزمون لغو دستگاه و ابطال توکن نیز اضافه شده، اما هنوز در اجرای موفق CI تأیید نشده است.
-- ساخت APK از این Workflow حذف شده و خارج از دامنه این مرحله است.\n- پس از افزودن endpoint لغو دستگاه، اجرای جدید `52999557219` پیش از شروع هر مرحله با شکست runner متوقف شد و لاگ قابل دریافت نبود؛ بنابراین تغییر لغو دستگاه هنوز CI-verified نیست.
+- ساخت APK از این Workflow حذف شده و خارج از دامنه این مرحله است.\n- پس از تغییرات لغو دستگاه و هم‌ترازی Prisma، اجراهای جدید از جمله `53002064469` با وضعیت failure و بدون ایجاد step/log در GitHub Actions متوقف شدند؛ علت در لاگ‌های قابل‌دسترسی مشخص نیست. بنابراین migration جدید و importer هنوز CI-verified نیستند.
 
 
 ## دروازه انتشار
