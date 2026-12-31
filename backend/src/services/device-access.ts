@@ -77,7 +77,15 @@ export async function recordConsentDecision(
     });
     if (!device) throw new DeviceAccessError();
 
-    const decidedAt = input.decidedAt ?? new Date();
+    // Keep consent decisions strictly ordered even when two decisions arrive
+    // in the same millisecond. This makes "latest consent wins" unambiguous.
+    const previous = await tx.consentRecord.findFirst({
+      where: { deviceId: input.deviceId, feature: input.feature },
+      orderBy: { decidedAt: "desc" },
+      select: { decidedAt: true },
+    });
+    const requestedAt = input.decidedAt?.getTime() ?? Date.now();
+    const decidedAt = new Date(Math.max(requestedAt, (previous?.decidedAt.getTime() ?? 0) + 1));
     const effective = input.granted && input.osPermissionGranted;
     const consent = await tx.consentRecord.create({
       data: {
@@ -126,7 +134,7 @@ export async function recordConsentDecision(
     }
 
     return { consent, effective };
-  });
+  }, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable });
 }
 
 /**
@@ -195,5 +203,5 @@ export async function recordConsentedLocation(
     });
     if (!location) throw new Error("Location write could not be confirmed");
     return { created: result.count === 1, location };
-  });
+  }, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable });
 }
