@@ -34,7 +34,8 @@ ALTER TABLE "devices"
   ADD COLUMN "consents" JSONB NOT NULL DEFAULT '{}'::jsonb,
   ADD COLUMN "records" JSONB NOT NULL DEFAULT '[]'::jsonb,
   ADD COLUMN "seen_ids" JSONB NOT NULL DEFAULT '[]'::jsonb,
-  ADD COLUMN "batches" JSONB NOT NULL DEFAULT '[]'::jsonb;
+  ADD COLUMN "batches" JSONB NOT NULL DEFAULT '[]'::jsonb,
+  ADD COLUMN "sync_history" JSONB NOT NULL DEFAULT '[]'::jsonb;
 
 CREATE TABLE "orders" (
   "id" UUID NOT NULL,
