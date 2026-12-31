@@ -27,8 +27,8 @@ async function main() {
     });
     const s = device.settings!;
     assert.deepEqual(
-      [s.syncIntervalMin, s.locationIntervalMin, s.retentionDays, s.locationEnabled, s.callLogEnabled],
-      [240, 15, 30, false, false],
+      [s.syncIntervalMin, s.locationIntervalMin, s.retentionDays, s.locationEnabled, s.activityEnabled, s.callLogEnabled],
+      [240, 15, 30, false, false, false],
     );
     console.log('OK  default settings');
 
@@ -77,6 +77,20 @@ async function main() {
       granted: true, osPermissionGranted: true, noticeVersion: '1',
     }), { name: 'DeviceAccessError' });
     console.log('OK  cross-account consent mutation rejected');
+
+    const activityGranted = await recordConsentDecision(prisma, {
+      ownerUserId: user.id, deviceId: device.id, feature: 'activity',
+      granted: true, osPermissionGranted: true, noticeVersion: '1',
+    });
+    assert.equal(activityGranted.effective, true);
+    assert.equal((await prisma.userSettings.findUniqueOrThrow({ where: { deviceId: device.id } })).activityEnabled, true);
+    const activityRevoked = await recordConsentDecision(prisma, {
+      ownerUserId: user.id, deviceId: device.id, feature: 'activity',
+      granted: false, osPermissionGranted: true, noticeVersion: '1',
+    });
+    assert.equal(activityRevoked.effective, false);
+    assert.equal((await prisma.userSettings.findUniqueOrThrow({ where: { deviceId: device.id } })).activityEnabled, false);
+    console.log('OK  app activity collection requires and respects explicit consent');
 
     await prisma.device.delete({ where: { id: device.id } });
     assert.equal(await prisma.location.count({ where: { deviceId: device.id } }), 0);
