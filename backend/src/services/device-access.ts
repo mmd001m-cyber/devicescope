@@ -171,7 +171,9 @@ export async function recordConsentedLocation(
     recordedAt: Date;
   },
 ) {
-  if (!Number.isFinite(input.latitude) || input.latitude < -90 || input.latitude > 90 ||
+  if (!Number.isFinite(input.recordedAt.getTime()) ||
+      input.recordedAt.getTime() > Date.now() + 5 * 60 * 1000 ||
+      !Number.isFinite(input.latitude) || input.latitude < -90 || input.latitude > 90 ||
       !Number.isFinite(input.longitude) || input.longitude < -180 || input.longitude > 180 ||
       (input.accuracyM !== undefined && (!Number.isFinite(input.accuracyM) || input.accuracyM < 0))) {
     throw new Error("Invalid location coordinates or accuracy");
@@ -191,7 +193,7 @@ export async function recordConsentedLocation(
         consents: {
           where: { feature: "location" },
           orderBy: { decidedAt: "desc" },
-          select: { granted: true },
+          select: { granted: true, decidedAt: true },
           take: 1,
         },
       },
@@ -200,7 +202,8 @@ export async function recordConsentedLocation(
     const permission = device.permissions[0];
     const latestConsent = device.consents[0];
     if (!device.settings?.locationEnabled || !permission?.granted ||
-        !permission.enabledByOwner || !latestConsent?.granted) {
+        !permission.enabledByOwner || !latestConsent?.granted ||
+        input.recordedAt < latestConsent.decidedAt) {
       throw new ConsentRequiredError();
     }
 
