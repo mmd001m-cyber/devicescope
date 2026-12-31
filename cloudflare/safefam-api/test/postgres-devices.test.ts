@@ -115,3 +115,45 @@ test("device revocation rejects malformed device IDs before connecting", async (
   await assert.rejects(() => repo.revokeOwnedDevice(ownerId, "invalid", "c".repeat(64), new Date()), /Invalid owner or device id/);
   assert.equal(connected, false);
 });
+
+
+test("pairing-code issuance locks owner, replaces old codes, and commits atomically", async () => {
+  const calls: string[] = [];
+  const client: DeviceQueryClient = {
+    connect: async () => {},
+    query: async (sql) => { calls.push(sql); return { rows: sql.includes('SELECT "id","demo_used_at"') ? [{ id: ownerId, demo_used_at: null }] : []; },
+    end: async () => {},
+  };
+  const repo = new PostgresDeviceRepository("postgres://test", () => client);
+  assert.equal(await repo.issuePairingCode(ownerId, "a".repeat(64), false, new Date()), "issued");
+  assert.match(calls[1], /FOR UPDATE/);
+  assert.ok(calls.some(sql => /DELETE FROM "pairing_codes"/.test(sql)));
+  assert.ok(calls.some(sql => /INSERT INTO "pairing_codes"/.test(sql)));
+  assert.equal(calls.at(-1), "COMMIT");
+});
+
+test("pairing transaction locks license before counting seats and inserts normalized device", async () => {
+  const calls: string[] = [];
+  const client: DeviceQueryClient = {
+    connect: async () => {},
+    query: async (sql) => {
+      calls.push(sql);
+      if (sql.includes('FROM "pairing_codes" pc')) return { rows: [{ user_id: ownerId, demo: false, expires_at: new Date(Date.now()+60000), username: "owner", demo_used_at: null }] };
+      if (sql.includes('FROM "licenses"')) return { rows: [{ id: "33333333-3333-4333-8333-333333333333", seats: 2 }] };
+      if (sql.includes("COUNT(*)")) return { rows: [{ occupied: 1 }] };
+      return { rows: [] };
+    },
+    end: async () => {},
+  };
+  const repo = new PostgresDeviceRepository("postgres://test", () => client);
+  const result = await repo.pairDevice({
+    codeHash: "a".repeat(64), id: "22222222-2222-4222-8222-222222222222", tokenHash: "b".repeat(64),
+    name: "Phone", model: "Model X", androidVersion: "14", now: new Date(), requireLicense: true,
+  });
+  assert.deepEqual(result, { kind: "paired", owner: "owner", demo: false });
+  assert.ok(calls.some(sql => /FOR UPDATE OF pc,u/.test(sql)));
+  assert.ok(calls.some(sql => /FROM "licenses".*FOR UPDATE/s.test(sql)));
+  assert.ok(calls.some(sql => /COUNT\(\*\)::int/.test(sql)));
+  assert.ok(calls.some(sql => /INSERT INTO "devices"/.test(sql)));
+  assert.equal(calls.at(-1), "COMMIT");
+});
