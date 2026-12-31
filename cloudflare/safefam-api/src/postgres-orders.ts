@@ -138,7 +138,7 @@ export class PostgresOrderRepository {
     };
   }
 
-  async approveOrder(input: { orderId: string; licenseId: string; issuedAt: Date; expiresAt: Date }): Promise<{ kind: "approved" | "replayed" | "not_found" | "conflict"; licenseId?: string }> {
+  async approveOrder(input: { orderId: string; licenseId: string; issuedAt: Date }): Promise<{ kind: "approved" | "replayed" | "not_found" | "conflict"; licenseId?: string }> {
     const client = this.createClient(this.connectionString);
     let connected = false;
     let inTransaction = false;
@@ -165,7 +165,7 @@ export class PostgresOrderRepository {
       }
       await client.query(
         'INSERT INTO "licenses" ("id","order_id","user_id","plan_id","seats","term_days","issued_at","expires_at") VALUES ($1,$2,$3,$4,$5,$6,$7,$8)',
-        [input.licenseId, input.orderId, order.user_id, order.plan_id, order.seats, order.term_days, input.issuedAt, input.expiresAt],
+        [input.licenseId, input.orderId, order.user_id, order.plan_id, order.seats, order.term_days, input.issuedAt, new Date(input.issuedAt.getTime() + Number(order.term_days) * 24 * 60 * 60 * 1000)],
       );
       await client.query('UPDATE "orders" SET "status"=\'approved\',"updated_at"=$2 WHERE "id"=$1', [input.orderId, input.issuedAt]);
       await client.query("COMMIT"); inTransaction = false;
