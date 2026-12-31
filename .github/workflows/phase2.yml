@@ -43,7 +43,7 @@ jobs:
           node --check web/app.js
           if git ls-files | grep -E '(^|/)\.env$'; then echo '.env must not be committed'; exit 1; fi
 
-      - name: Worker consent regression
+      - name: Worker API and security regression
         id: worker
         if: ${{ !cancelled() }}
         working-directory: cloudflare/safefam-api
