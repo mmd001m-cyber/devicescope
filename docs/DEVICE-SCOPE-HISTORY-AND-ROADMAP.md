@@ -1039,7 +1039,7 @@ harden authentication and add consent-gated android device agent`: 1
 
 ### 11.3 حدود ممیزی فایل‌ها و patch
 
-برای تمام 338 commit، SHA، تاریخ و subject از تاریخچه GitHub استخراج شده است. در این دور، metadata فایل‌های تغییرکرده و patch به‌صورت جداگانه برای تک‌تک commitها واکشی نشده؛ بنابراین جدول بالا تاریخچه commit کامل است، اما هنوز گزارش per-file/per-patch برای هر commit نیست. تغییرات کلیدی انتهای تاریخچه در بخش‌های قبلی این سند توضیح داده شده‌اند و برای diff دقیق هر commit، لینک commit در جدول قابل استفاده است.
+برای تمام 339 commit، SHA، تاریخ و subject از تاریخچه GitHub استخراج شده است. در این دور، metadata فایل‌های تغییرکرده و patch به‌صورت جداگانه برای تک‌تک commitها واکشی نشده؛ بنابراین جدول بالا تاریخچه commit کامل است، اما هنوز گزارش per-file/per-patch برای هر commit نیست. تغییرات کلیدی انتهای تاریخچه در بخش‌های قبلی این سند توضیح داده شده‌اند و برای diff دقیق هر commit، لینک commit در جدول قابل استفاده است.
 
 ### 11.4 مرز شاخه‌ها و وضعیت انتشار
 
@@ -1073,7 +1073,7 @@ harden authentication and add consent-gated android device agent`: 1
 | `36816289d4fc` | همان گزارش وضعیت | ثبت نبود lockfile و محدودیت تولید معتبر آن |
 | `c58927312849` | همان گزارش وضعیت | مستندسازی تشخیص runner و مرزهای باقی‌مانده persistence |
 
-**محدودیت پوشش:** تاریخچه شاخه کاری در آخرین واکشی ۳۳۸ commit دارد؛ جزئیات فایل/patch برای ۱۳ commit واکشی و بررسی شده و ۳۲۵ commit دیگر هنوز در این ممیزی مستقیم بررسی نشده‌اند. خلاصه patch به داده برگشتی GitHub محدود است؛ هرجا patch ارائه نشده باشد، درباره محتوای دقیق آن commit ادعایی نمی‌شود.
+**محدودیت پوشش:** تاریخچه شاخه کاری در آخرین واکشی ۳۳۹ commit دارد؛ جزئیات فایل/patch برای ۱۹ commit واکشی و بررسی شده و ۳۲۰ commit دیگر هنوز در این ممیزی مستقیم بررسی نشده‌اند. خلاصه patch به داده برگشتی GitHub محدود است؛ هرجا patch ارائه نشده باشد، درباره محتوای دقیق آن commit ادعایی نمی‌شود.
 
 ### بررسی لاگ‌های دو اجرای CI اخیر
 
@@ -1096,3 +1096,21 @@ harden authentication and add consent-gated android device agent`: 1
 **یادداشت فنی:** تغییر runner در دو commit متوالی به‌تنهایی runner allocation را حل نمی‌کند. مستند hardening خودش مرزهای باز را مشخص کرده: تست‌های committed اما unexecuted، نبود محیط PostgreSQL در دسترس برای آزمون integration/concurrency، باقی‌ماندن مرزهای snapshot در بخش‌های دیگر، نیاز به lockfile و npm ci، و عدم مجوز Production. این موارد باید در نتیجه ممیزی به‌عنوان blockers ثبت بمانند.
 
 **پوشش فعلی:** ۱۳ از ۳۳۸ commit دارای واکشی و بررسی مستقیم فایل/patch هستند؛ ۳۲۵ commit دیگر باقی مانده‌اند. شاخه هدف همچنان `work/devicescope-unified-backend-redesign` است و هیچ merge به main یا deploy در این عملیات انجام نشده است.
+
+
+## 15. ممیزی مستقیم فایل‌ها و patch — batch سوم
+
+۶ commit دیگر از شاخه کاری با diff کامل بررسی شد:
+
+| Commit | فایل | یافته مستند از diff |
+|---|---|---|
+| `a374a26fbc5f` | `cloudflare/safefam-api/src/index.ts` | مسیرهای emergency start و stop اکنون در صورت revoked بودن دستگاه با HTTP 409 رد می‌شوند؛ کنترل location consent در مسیر start همچنان برقرار است. |
+| `2f404f209bee` | `cloudflare/safefam-api/test/postgres-device-routing.test.ts` | regex assertion مربوط به token_hash در SQL از escape دوگانه به escape متناسب با regex اصلاح شد؛ assertion مربوط به sync_history و شناسه owner نیز باقی است. |
+| `9fadac128484` | همان تست | mockهای DeviceRepository در تست‌های list/read/revoke با متدهای جدید pairing و Agent تکمیل شدند؛ تغییرات عمدتاً سازگارسازی test doubles با interface توسعه‌یافته است. |
+| `c336d2897cf2` | `cloudflare/safefam-api/test/postgres-device-routing.test.ts` | دو تست اضافه شد: lookup دستگاه revoked با قید owner و آزمون رد update عامل در صورت عدم تطابق token hash اصلی. تست‌ها در commit تعریف شده‌اند، اما اجرا شدنشان از diff قابل اثبات نیست. |
+| `200f575af5c9` | همان تست | syntax یک mock query اصلاح شد و assertion صریحی برای شرط SQL شامل token_hash و revoked_at اضافه شد؛ expected token hash در پارامتر آخر assert می‌شود. |
+| `1596bde4e5a9` | `cloudflare/safefam-api/src/index.ts` | interface متد saveAgentDevice پارامتر expectedTokenHash اختیاری گرفت؛ مقدار token hash زمان احراز هویت حفظ و به persistDevice پاس داده می‌شود تا update به همان credential اولیه fence شود. |
+
+**نکته امنیتی/صحت:** منطق token fence در source و تست‌های متناظر قابل مشاهده است؛ اما اثبات رفتار race در PostgreSQL واقعی به اجرای integration test هم‌زمان نیاز دارد. تست‌های موجود و assertions، به‌تنهایی نتیجه اجرایی PASS محسوب نمی‌شوند.
+
+**پوشش فعلی:** ۱۹ از ۳۳۹ commit؛ ۳۲۰ commit دیگر هنوز بررسی مستقیم فایل/patch نشده‌اند. شاخه هدف همان `work/devicescope-unified-backend-redesign` است.
