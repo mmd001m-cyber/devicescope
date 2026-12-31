@@ -138,4 +138,59 @@ export class PostgresOrderRepository {
     };
   }
 
+  async approveOrder(input: { orderId: string; licenseId: string; issuedAt: Date; expiresAt: Date }): Promise<{ kind: "approved" | "replayed" | "not_found" | "conflict"; licenseId?: string }> {
+    const client = this.createClient(this.connectionString);
+    let connected = false;
+    let inTransaction = false;
+    try {
+      await client.connect(); connected = true;
+      await client.query("BEGIN"); inTransaction = true;
+      const selected = await client.query(
+        'SELECT "id","user_id","plan_id","seats","term_days","status" FROM "orders" WHERE "id"=$1 FOR UPDATE',
+        [input.orderId],
+      );
+      const order = selected.rows[0];
+      if (!order) {
+        await client.query("ROLLBACK"); inTransaction = false;
+        return { kind: "not_found" };
+      }
+      if (order.status === "approved") {
+        const existing = await client.query('SELECT "id" FROM "licenses" WHERE "order_id"=$1', [input.orderId]);
+        await client.query("COMMIT"); inTransaction = false;
+        return existing.rows[0] ? { kind: "replayed", licenseId: String(existing.rows[0].id) } : { kind: "conflict" };
+      }
+      if (order.status !== "pending_review") {
+        await client.query("ROLLBACK"); inTransaction = false;
+        return { kind: "conflict" };
+      }
+      await client.query(
+        'INSERT INTO "licenses" ("id","order_id","user_id","plan_id","seats","term_days","issued_at","expires_at") VALUES ($1,$2,$3,$4,$5,$6,$7,$8)',
+        [input.licenseId, input.orderId, order.user_id, order.plan_id, order.seats, order.term_days, input.issuedAt, input.expiresAt],
+      );
+      await client.query('UPDATE "orders" SET "status"=\'approved\',"updated_at"=$2 WHERE "id"=$1', [input.orderId, input.issuedAt]);
+      await client.query("COMMIT"); inTransaction = false;
+      return { kind: "approved", licenseId: input.licenseId };
+    } catch (error) {
+      if (connected && inTransaction) {
+        try { await client.query("ROLLBACK"); } catch { /* preserve the original database error */ }
+      }
+      throw error;
+    } finally { if (connected) await client.end(); }
+  }
+
+  async rejectOrder(orderId: string): Promise<{ kind: "rejected" | "not_found" | "conflict" }> {
+    const client = this.createClient(this.connectionString);
+    let connected = false;
+    try {
+      await client.connect(); connected = true;
+      const updated = await client.query(
+        'UPDATE "orders" SET "status"=\'rejected\',"updated_at"=NOW() WHERE "id"=$1 AND "status"=\'pending_review\' RETURNING "id"',
+        [orderId],
+      );
+      if (updated.rows[0]) return { kind: "rejected" };
+      const existing = await client.query('SELECT "id" FROM "orders" WHERE "id"=$1', [orderId]);
+      return existing.rows[0] ? { kind: "conflict" } : { kind: "not_found" };
+    } finally { if (connected) await client.end(); }
+  }
+
 }
