@@ -598,9 +598,22 @@ export class SafeFamState {
           const b = await body(request);
           if (!validUuid(b.clientEventId)) throw new HttpError(400, "Invalid event id");
           if (!device.demoEndsAt || Date.now() > device.demoEndsAt) throw new HttpError(403, "No active demo");
-          device.records.push({ feature: "activity", type: "sos_test", occurredAt: new Date().toISOString(), clientEventId: b.clientEventId, delivered: false });
+          if (device.consents.activity?.granted !== true)
+            throw new HttpError(403, "Activity consent is required on the device");
+          if (device.seenIds.includes(b.clientEventId))
+            return response({ delivered: false, test: true, duplicate: true }, 200);
+          const occurredAt = Date.now();
+          if (occurredAt < device.consents.activity.decidedAt)
+            throw new HttpError(403, "Activity consent is not yet valid");
+          device.records.push({
+            feature: "activity", type: "sos_test", occurredAt: new Date(occurredAt).toISOString(),
+            clientEventId: b.clientEventId, delivered: false
+          });
+          device.seenIds.push(b.clientEventId);
+          device.seenIds = device.seenIds.slice(-1000);
+          device.records = device.records.slice(-500);
           await this.state.storage.put("state", db);
-          return response({ delivered: false, test: true }, 200);
+          return response({ delivered: false, test: true, duplicate: false }, 200);
         }
         if (request.method === "POST" && path === "agent/sync") {
           const b = await body(request);
