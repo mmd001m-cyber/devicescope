@@ -166,6 +166,7 @@ model UserSettings {
   syncIntervalMin     Int      @default(240) @map("sync_interval_min")
   locationIntervalMin Int      @default(15) @map("location_interval_min")
   locationEnabled     Boolean  @default(false) @map("location_enabled")
+  activityEnabled     Boolean  @default(false) @map("activity_enabled")
   callLogEnabled      Boolean  @default(false) @map("call_log_enabled")
   syncPaused          Boolean  @default(false) @map("sync_paused")
   retentionDays       Int      @default(30) @map("retention_days")
