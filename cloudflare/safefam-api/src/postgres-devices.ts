@@ -215,13 +215,35 @@ export class PostgresDeviceRepository {
     let connected = false;
     try {
       await client.connect(); connected = true;
-      const result = await client.query('SELECT "token_hash" FROM "devices" WHERE "id"=$1 AND "user_id"=$2', [deviceId, ownerUserId]);
-      if (!result.rows[0]) return undefined;
-      return this.getActiveAgentDevice(String(result.rows[0].token_hash));
+      const result = await client.query(
+        'SELECT "id","user_id","owner","name","model","android_version","token_hash","demo","license_id","demo_started_at","demo_ends_at","last_seen_at","last_sync_at","revoked_at","emergency_mode","emergency_requested_at","emergency_command_id","emergency_acknowledged_at","consents","records","seen_ids","batches","sync_history" FROM "devices" WHERE "id"=$1 AND "user_id"=$2',
+        [deviceId, ownerUserId],
+      );
+      const row = result.rows[0];
+      if (!row) return undefined;
+      const millis = (value: unknown): number | undefined => value == null ? undefined : new Date(String(value)).getTime();
+      const object = (value: unknown): Record<string, any> => value && typeof value === "object" && !Array.isArray(value) ? value as Record<string, any> : {};
+      const array = (value: unknown): any[] => Array.isArray(value) ? value : [];
+      return {
+        id: String(row.id), userId: String(row.user_id), owner: String(row.owner), name: String(row.name),
+        model: String(row.model), androidVersion: String(row.android_version), tokenHash: String(row.token_hash),
+        demo: row.demo === true, ...(row.license_id == null ? {} : { licenseId: String(row.license_id) }),
+        ...(millis(row.demo_started_at) === undefined ? {} : { demoStartedAt: millis(row.demo_started_at) }),
+        ...(millis(row.demo_ends_at) === undefined ? {} : { demoEndsAt: millis(row.demo_ends_at) }),
+        lastSeenAt: millis(row.last_seen_at) ?? 0,
+        ...(millis(row.last_sync_at) === undefined ? {} : { lastSyncAt: millis(row.last_sync_at) }),
+        ...(millis(row.revoked_at) === undefined ? {} : { revokedAt: millis(row.revoked_at) }),
+        emergencyMode: row.emergency_mode === true,
+        ...(millis(row.emergency_requested_at) === undefined ? {} : { emergencyRequestedAt: millis(row.emergency_requested_at) }),
+        ...(row.emergency_command_id == null ? {} : { emergencyCommandId: String(row.emergency_command_id) }),
+        ...(millis(row.emergency_acknowledged_at) === undefined ? {} : { emergencyAcknowledgedAt: millis(row.emergency_acknowledged_at) }),
+        consents: object(row.consents), records: array(row.records), seenIds: array(row.seen_ids).map(String),
+        batches: array(row.batches).map(String), syncLogs: array(row.sync_history) as Array<Record<string, any>>,
+      };
     } finally { if (connected) await client.end(); }
   }
 
-  async saveAgentDevice(device: Record<string, any>): Promise<void> {
+  async saveAgentDevice(device: Record<string, any>, expectedTokenHash = String(device.tokenHash)): Promise<void> {
     if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(String(device.id)) ||
         !/^[0-9a-f]{64}$/i.test(String(device.tokenHash))) throw new Error("Invalid agent device state");
     const date = (value: unknown): Date | null => typeof value === "number" && Number.isFinite(value) ? new Date(value) : null;
@@ -230,11 +252,11 @@ export class PostgresDeviceRepository {
     try {
       await client.connect(); connected = true;
       const result = await client.query(
-        'UPDATE "devices" SET "token_hash"=$2,"demo_started_at"=$3,"demo_ends_at"=$4,"last_seen_at"=$5,"last_sync_at"=$6,"revoked_at"=$7,"emergency_mode"=$8,"emergency_requested_at"=$9,"emergency_command_id"=$10,"emergency_acknowledged_at"=$11,"consents"=$12::jsonb,"records"=$13::jsonb,"seen_ids"=$14::jsonb,"batches"=$15::jsonb,"sync_history"=$16::jsonb WHERE "id"=$1 RETURNING "id"',
+        'UPDATE "devices" SET "token_hash"=$2,"demo_started_at"=$3,"demo_ends_at"=$4,"last_seen_at"=$5,"last_sync_at"=$6,"revoked_at"=$7,"emergency_mode"=$8,"emergency_requested_at"=$9,"emergency_command_id"=$10,"emergency_acknowledged_at"=$11,"consents"=$12::jsonb,"records"=$13::jsonb,"seen_ids"=$14::jsonb,"batches"=$15::jsonb,"sync_history"=$16::jsonb WHERE "id"=$1 AND "token_hash"=$17 AND "revoked_at" IS NULL RETURNING "id"',
         [device.id, device.tokenHash, date(device.demoStartedAt), date(device.demoEndsAt), date(device.lastSeenAt), date(device.lastSyncAt),
           date(device.revokedAt), device.emergencyMode === true, date(device.emergencyRequestedAt), device.emergencyCommandId ?? null,
           date(device.emergencyAcknowledgedAt), JSON.stringify(device.consents ?? {}), JSON.stringify(device.records ?? []),
-          JSON.stringify(device.seenIds ?? []), JSON.stringify(device.batches ?? []), JSON.stringify(device.syncLogs ?? [])],
+          JSON.stringify(device.seenIds ?? []), JSON.stringify(device.batches ?? []), JSON.stringify(device.syncLogs ?? []), expectedTokenHash],
       );
       if (!result.rows[0]) throw new Error("Agent device disappeared during update");
     } finally { if (connected) await client.end(); }
