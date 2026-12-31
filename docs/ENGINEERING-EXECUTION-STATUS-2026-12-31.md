@@ -564,3 +564,13 @@ The work branch remains the only target for these code changes. A failed runner 
 - The CI workflow still has no committed `backend/package-lock.json`; its backend install step currently uses `npm install` fallback. A trustworthy lockfile cannot be generated in this session without a functioning Node/npm execution environment. Do not hand-author or guess transitive lockfile entries.
 - Review also confirms that authentication, session, recovery, rate-limit, support-ticket and parts of order/license handling still read/write the global Worker snapshot. The Prisma schema has normalized tables for these domains, but schema presence alone does not mean the Worker routes have been migrated. Hyperdrive must remain disabled for operational traffic.
 - Next gate is infrastructure recovery for Actions runner allocation. Once a runner actually starts, execute the existing workflow, fix concrete test/typecheck/migration failures from its logs, then add and run PostgreSQL integration tests for concurrent pairing, seat limits, replay/expiry and revocation races. Continue only on observed green results.
+
+
+## 2026-12-31 — Post-retry CI runner evidence and execution decision
+
+- Re-checked workflow run `53027539523` after retry attempt 2. It completed with conclusion `failure` at `2026-12-31T19:49:37Z`.
+- Its only job, `verify` (job ID `164198001231`), completed in approximately three seconds with `runner_id=0`, empty `runner_name`, and `steps=[]`. The job log endpoint returned no stored log object; the step-summary endpoint returned an empty list.
+- This confirms that the retry still failed before hosted-runner allocation. It does not indicate a test, TypeScript, Prisma, migration, or application-code failure. No CI check is certified by this run.
+- The workflow file was reviewed at this branch head: it requests `ubuntu-24.04`, starts a disposable PostgreSQL 16 service, and runs Worker tests/typecheck, backend install, Prisma validation/generation, migrations, import/seed/verify and backend typecheck. The workflow's backend install still falls back to `npm install` when no lockfile exists.
+- Decision: do not keep retrying the same hosted-runner configuration or change runner labels speculatively. The next external gate is owner-side GitHub Actions runner/billing/policy diagnosis. No budget or billing setting is changed by this engineering task.
+- In parallel, code work may continue only where source review supports a safe change. A backend lockfile will not be fabricated without a real Node/npm resolver. HYPERDRIVE remains disabled for operational traffic until remaining snapshot-backed domains are migrated and tested. No staging/production cutover is authorized.
