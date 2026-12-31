@@ -69,4 +69,73 @@ export class PostgresOrderRepository {
       if (connected) await client.end();
     }
   }
+  async createOrder(input: { id: string; userId: string; username: string; planId: string; seats: number; termDays: number; createdAt: Date }): Promise<Record<string, unknown>> {
+    const client = this.createClient(this.connectionString);
+    let connected = false;
+    try {
+      await client.connect(); connected = true;
+      const result = await client.query(
+        'INSERT INTO "orders" ("id","user_id","username","plan_id","seats","term_days","status","created_at","updated_at") ' +
+        'VALUES ($1,$2,$3,$4,$5,$6,\'awaiting_quote\',$7,$7) RETURNING "id","user_id","username","plan_id","seats","term_days","amount_minor","currency","status","payment_reference","created_at","updated_at"',
+        [input.id,input.userId,input.username,input.planId,input.seats,input.termDays,input.createdAt],
+      );
+      if (!result.rows[0]) throw new Error("Order insert returned no row");
+      return this.mapOrder(result.rows[0]);
+    } finally { if (connected) await client.end(); }
+  }
+
+  async setQuote(orderId: string, amountMinor: number, currency: string): Promise<{ kind: "updated" | "not_found" | "conflict"; order?: Record<string, unknown> }> {
+    const client = this.createClient(this.connectionString);
+    let connected = false;
+    try {
+      await client.connect(); connected = true;
+      const updated = await client.query(
+        'UPDATE "orders" SET "amount_minor"=$2,"currency"=$3,"status"=\'awaiting_payment\',"updated_at"=NOW() WHERE "id"=$1 AND "status"=\'awaiting_quote\' RETURNING "id","user_id","username","plan_id","seats","term_days","amount_minor","currency","status","payment_reference","created_at","updated_at"',
+        [orderId, amountMinor, currency],
+      );
+      if (updated.rows[0]) return { kind: "updated", order: this.mapOrder(updated.rows[0]) };
+      const existing = await client.query('SELECT "id","user_id","username","plan_id","seats","term_days","amount_minor","currency","status","payment_reference","created_at","updated_at" FROM "orders" WHERE "id"=$1', [orderId]);
+      return existing.rows[0] ? { kind: "conflict" } : { kind: "not_found" };
+    } finally { if (connected) await client.end(); }
+  }
+
+  async submitPaymentReference(ownerUserId: string, orderId: string, reference: string): Promise<{ kind: "submitted" | "replayed" | "not_found" | "conflict"; order?: Record<string, unknown> }> {
+    if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(ownerUserId)) {
+      throw new Error("Invalid owner id");
+    }
+    const client = this.createClient(this.connectionString);
+    let connected = false;
+    try {
+      await client.connect(); connected = true;
+      const updated = await client.query(
+        'UPDATE "orders" SET "payment_reference"=$3,"status"=\'pending_review\',"updated_at"=NOW() WHERE "id"=$1 AND "user_id"=$2 AND "status"=\'awaiting_payment\' RETURNING "id","user_id","username","plan_id","seats","term_days","amount_minor","currency","status","payment_reference","created_at","updated_at"',
+        [orderId, ownerUserId, reference],
+      );
+      if (updated.rows[0]) return { kind: "submitted", order: this.mapOrder(updated.rows[0]) };
+      const existing = await client.query(
+        'SELECT "id","user_id","username","plan_id","seats","term_days","amount_minor","currency","status","payment_reference","created_at","updated_at" FROM "orders" WHERE "id"=$1 AND "user_id"=$2',
+        [orderId, ownerUserId],
+      );
+      if (!existing.rows[0]) return { kind: "not_found" };
+      const order = this.mapOrder(existing.rows[0]);
+      if (order.status === "pending_review" && order.paymentReference === reference) return { kind: "replayed", order };
+      return { kind: "conflict" };
+    } finally { if (connected) await client.end(); }
+  }
+
+  private mapOrder(row: Record<string, unknown>): Record<string, unknown> {
+    const amount = row.amount_minor === null || row.amount_minor === undefined ? undefined : Number(row.amount_minor);
+    if (amount !== undefined && !Number.isSafeInteger(amount)) throw new Error("Order amount exceeds safe integer range");
+    return {
+      id: String(row.id), userId: String(row.user_id), username: String(row.username),
+      planId: String(row.plan_id), seats: Number(row.seats), termDays: Number(row.term_days),
+      ...(amount === undefined ? {} : { amountMinor: amount }),
+      ...(row.currency == null ? {} : { currency: String(row.currency) }),
+      status: String(row.status),
+      ...(row.payment_reference == null ? {} : { paymentReference: String(row.payment_reference) }),
+      createdAt: iso(row.created_at), updatedAt: iso(row.updated_at),
+      ...(row.license_id == null ? {} : { licenseId: String(row.license_id) }),
+    };
+  }
+
 }
