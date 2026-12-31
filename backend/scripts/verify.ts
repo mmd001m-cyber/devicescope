@@ -1,12 +1,21 @@
 import { PrismaClient } from '@prisma/client';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
+import {
+  ConsentRequiredError,
+  listOwnedDevices,
+  recordConsentedLocation,
+  recordConsentDecision,
+} from '../src/services/device-access';
 
 const prisma = new PrismaClient();
 
 async function main() {
   const user = await prisma.user.create({
     data: { email: `verify-${randomUUID()}@devicescope.test`, passwordHash: '!' },
+  });
+  const otherUser = await prisma.user.create({
+    data: { email: `verify-other-${randomUUID()}@devicescope.test`, passwordHash: '!' },
   });
   try {
     const device = await prisma.device.create({
@@ -23,14 +32,51 @@ async function main() {
     );
     console.log('OK  default settings');
 
-    const row = { deviceId: device.id, clientEventId: randomUUID(), latitude: 0, longitude: 0, recordedAt: new Date() };
-    await prisma.location.create({ data: row });
-    await assert.rejects(prisma.location.create({ data: row }), { code: 'P2002' });
-    console.log('OK  duplicate event rejected');
+    const owned = await listOwnedDevices(prisma, user.id);
+    assert.equal(owned.length, 1);
+    assert.equal('tokenHash' in owned[0], false);
+    assert.equal((await listOwnedDevices(prisma, otherUser.id)).length, 0);
+    console.log('OK  tenant-scoped device listing without token disclosure');
 
-    await prisma.consentRecord.create({
-      data: { deviceId: device.id, feature: 'location', granted: true, noticeVersion: '1', decidedAt: new Date() },
+    const event = {
+      ownerUserId: user.id,
+      deviceId: device.id,
+      clientEventId: randomUUID(),
+      latitude: 35.6892,
+      longitude: 51.389,
+      accuracyM: 15,
+      recordedAt: new Date(),
+    };
+    await assert.rejects(recordConsentedLocation(prisma, event), ConsentRequiredError);
+    console.log('OK  location denied without explicit consent');
+
+    const granted = await recordConsentDecision(prisma, {
+      ownerUserId: user.id, deviceId: device.id, feature: 'location',
+      granted: true, osPermissionGranted: true, noticeVersion: '1',
     });
+    assert.equal(granted.effective, true);
+    const first = await recordConsentedLocation(prisma, event);
+    const duplicate = await recordConsentedLocation(prisma, event);
+    assert.equal(first.created, true);
+    assert.equal(duplicate.created, false);
+    assert.equal(await prisma.location.count({ where: { deviceId: device.id } }), 1);
+    console.log('OK  consent and OS permission required; duplicate location event is idempotent');
+
+    const revoked = await recordConsentDecision(prisma, {
+      ownerUserId: user.id, deviceId: device.id, feature: 'location',
+      granted: false, osPermissionGranted: true, noticeVersion: '1',
+    });
+    assert.equal(revoked.effective, false);
+    await assert.rejects(recordConsentedLocation(prisma, {
+      ...event, clientEventId: randomUUID(), recordedAt: new Date(),
+    }), ConsentRequiredError);
+    console.log('OK  consent withdrawal immediately disables location writes');
+
+    await assert.rejects(recordConsentDecision(prisma, {
+      ownerUserId: otherUser.id, deviceId: device.id, feature: 'location',
+      granted: true, osPermissionGranted: true, noticeVersion: '1',
+    }), { name: 'DeviceAccessError' });
+    console.log('OK  cross-account consent mutation rejected');
 
     await prisma.device.delete({ where: { id: device.id } });
     assert.equal(await prisma.location.count({ where: { deviceId: device.id } }), 0);
@@ -38,6 +84,7 @@ async function main() {
     console.log('OK  cascade delete');
   } finally {
     await prisma.user.delete({ where: { id: user.id } });
+    await prisma.user.delete({ where: { id: otherUser.id } });
     await prisma.$disconnect();
   }
 }
