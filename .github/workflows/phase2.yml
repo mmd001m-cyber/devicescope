@@ -51,6 +51,23 @@ jobs:
           npm install --no-audit --no-fund
           npm test
 
+      - name: Android SDK
+        id: android_sdk
+        if: ${{ !cancelled() }}
+        uses: android-actions/setup-android@v3
+
+      - name: Android Gradle
+        id: android_gradle
+        if: ${{ !cancelled() && steps.android_sdk.outcome == 'success' }}
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.9'
+
+      - name: Android debug APK build
+        id: android_build
+        if: ${{ !cancelled() && steps.android_gradle.outcome == 'success' }}
+        run: gradle -p android assembleDebug
+
       - name: Compose config
         id: compose_config
         if: ${{ !cancelled() }}
@@ -144,7 +161,7 @@ jobs:
         run: |
           node -e '
             const s = JSON.parse(process.env.STEPS_JSON);
-            const ids = ["private","config","worker","compose_config","compose_up","postgres","install","prisma","migration","seed","verify","typecheck"];
+            const ids = ["private","config","worker","android_sdk","android_gradle","android_build","compose_config","compose_up","postgres","install","prisma","migration","seed","verify","typecheck"];
             const ok = ids.every(i => s[i]?.outcome === "success");
             const rows = ids.map(i => `| ${i} | ${s[i]?.outcome ?? "not run"} |`);
             const fs = require("fs");
@@ -164,3 +181,4 @@ jobs:
             reports
             backend/prisma/migrations
             backend/package-lock.json
+            android/app/build/outputs/apk/debug/app-debug.apk
