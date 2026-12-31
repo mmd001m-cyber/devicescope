@@ -121,7 +121,7 @@ test("pairing-code issuance locks owner, replaces old codes, and commits atomica
   const calls: string[] = [];
   const client: DeviceQueryClient = {
     connect: async () => {},
-    query: async (sql) => { calls.push(sql); return { rows: sql.includes('SELECT "id","demo_used_at"') ? [{ id: ownerId, demo_used_at: null }] : [] };
+    query: async (sql) => { calls.push(sql); return { rows: sql.includes('SELECT "id","demo_used_at"') ? [{ id: ownerId, demo_used_at: null }] : [] }; },
     end: async () => {},
   };
   const repo = new PostgresDeviceRepository("postgres://test", () => client);
@@ -197,9 +197,11 @@ test("agent state update persists consent, telemetry and sync history as normali
     batches: ["batch-1"], syncLogs: [{ status: "accepted", accepted: 1, rejected: 0, startedAt: 1, finishedAt: 2 }],
   });
   assert.match(sql, /UPDATE "devices" SET/);
+  assert.match(sql, /AND "token_hash"=\\$17 AND "revoked_at" IS NULL/);
   assert.match(sql, /"sync_history"=\$16::jsonb/);
   assert.equal(values?.[0], "22222222-2222-4222-8222-222222222222");
   assert.equal(values?.[1], "b".repeat(64));
   assert.equal(values?.[11], JSON.stringify({ activity: { granted: true } }));
   assert.equal(values?.[15], JSON.stringify([{ status: "accepted", accepted: 1, rejected: 0, startedAt: 1, finishedAt: 2 }]));
+  assert.equal(values?.[16], "b".repeat(64));
 });
