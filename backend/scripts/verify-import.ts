@@ -24,6 +24,13 @@ async function main() {
   assert.equal(user.licenses.length, 1);
   assert.equal(user.supportTickets.length, 1);
 
+  const snapshot = await prisma.workerStateSnapshot.findUnique({
+    where: { id: 'safefam-global-state-v1' },
+  });
+  assert.ok(snapshot, 'PostgreSQL compatibility snapshot exists');
+  assert.match(snapshot.checksum, /^[a-f0-9]{64}$/);
+  assert.ok((snapshot.state as any).users.ci_import, 'compatibility snapshot preserves the source Worker account map');
+
   const device = user.devices[0];
   assert.equal(device.locations.length, 1);
   assert.equal(device.events.length, 1);
