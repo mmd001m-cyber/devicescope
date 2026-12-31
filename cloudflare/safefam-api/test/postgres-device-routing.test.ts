@@ -197,7 +197,7 @@ test("pairing route creates a normalized PostgreSQL device and returns its one-t
     listOwnedDevices: async () => [],
     revokeOwnedDevice: async () => ({ kind: "not_found" as const }),
     issuePairingCode: async () => "issued" as const,
-    pairDevice: async (input: Record<string, unknown>) => {
+    pairDevice: async (input: Record<string, any>) => {
       paired = input;
       return { kind: "paired" as const, owner: "owner", demo: false };
     },
@@ -242,7 +242,7 @@ test("Agent settings authenticates from normalized PostgreSQL and persists using
     pairDevice: async () => ({ kind: "invalid_code" as const }),
     getActiveAgentDevice: async (hash: string) => { queriedHash = hash; return structuredClone(device); },
     getOwnedDevice: async () => undefined,
-    saveAgentDevice: async (_value: Record<string, unknown>, expected?: string) => { persistedExpectedHash = expected ?? ""; },
+    saveAgentDevice: async (_value: Record<string, any>, expected?: string) => { persistedExpectedHash = expected ?? ""; },
   }));
   const response = await api.fetch(new Request("https://devicescope.test/api/v1/agent/settings", {
     headers: { authorization: "Bearer " + bearer, "x-requested-with": "devicescope" },
