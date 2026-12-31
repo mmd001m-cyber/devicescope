@@ -54,16 +54,16 @@ jobs:
       - name: Android SDK
         id: android_sdk
         if: ${{ !cancelled() }}
-        uses: android-actions/setup-android@v3
-
-      - name: Install Android 35 platform
-        id: android_platform
-        if: ${{ !cancelled() && steps.android_sdk.outcome == 'success' }}
-        run: sdkmanager "platforms;android-35" "build-tools;35.0.0"
+        run: |
+          echo "$ANDROID_HOME/cmdline-tools/latest/bin" >> "$GITHUB_PATH"
+          SDKMANAGER="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
+          test -x "$SDKMANAGER"
+          yes | "$SDKMANAGER" --licenses
+          "$SDKMANAGER" "platforms;android-35" "build-tools;35.0.0"
 
       - name: Android Gradle
         id: android_gradle
-        if: ${{ !cancelled() && steps.android_platform.outcome == 'success' }}
+        if: ${{ !cancelled() && steps.android_sdk.outcome == 'success' }}
         uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.9'
@@ -166,7 +166,7 @@ jobs:
         run: |
           node -e '
             const s = JSON.parse(process.env.STEPS_JSON);
-            const ids = ["private","config","worker","android_sdk","android_platform","android_gradle","android_build","compose_config","compose_up","postgres","install","prisma","migration","seed","verify","typecheck"];
+            const ids = ["private","config","worker","android_sdk","android_gradle","android_build","compose_config","compose_up","postgres","install","prisma","migration","seed","verify","typecheck"];
             const ok = ids.every(i => s[i]?.outcome === "success");
             const rows = ids.map(i => `| ${i} | ${s[i]?.outcome ?? "not run"} |`);
             const fs = require("fs");
