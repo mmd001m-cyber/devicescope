@@ -834,7 +834,7 @@ export class SafeFamState {
         if (this.env.HYPERDRIVE) {
           try {
             device = await this.createDeviceRepository(this.env.HYPERDRIVE.connectionString)
-              .getActiveAgentDevice(tokenHash) as DeviceRecord | undefined;
+              .getActiveAgentDevice(tokenHash) as unknown as DeviceRecord | undefined;
           } catch (error) {
             console.error("Normalized PostgreSQL agent authentication failed", error instanceof Error ? error.message : String(error));
             throw new PersistenceError();
