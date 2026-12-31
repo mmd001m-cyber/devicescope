@@ -22,6 +22,8 @@ interface DeviceRepository {
   revokeOwnedDevice(ownerUserId: string, deviceId: string, replacementTokenHash: string, revokedAt: Date): Promise<{ kind: "revoked" | "replayed" | "not_found"; revokedAt?: string }>;
   issuePairingCode(ownerUserId: string, codeHash: string, demo: boolean, expiresAt: Date): Promise<"issued" | "not_found" | "demo_used">;
   pairDevice(input: { codeHash: string; id: string; tokenHash: string; name: string; model: string; androidVersion: string; now: Date; requireLicense: boolean }): Promise<{ kind: "paired" | "invalid_code" | "demo_used" | "license_required" | "seats_full"; owner?: string; demo?: boolean }>;
+  getActiveAgentDevice(tokenHash: string): Promise<Record<string, unknown> | undefined>;
+  saveAgentDevice(device: Record<string, any>): Promise<void>;
 }
 type DeviceRepositoryFactory = (connectionString: string) => DeviceRepository;
 interface LicenseRepository { listOwnedLicenses(ownerUserId: string): Promise<unknown[]> }
@@ -827,8 +829,32 @@ export class SafeFamState {
       }
       if (path.startsWith("agent/")) {
         const token = bearerToken(request); if (!token) throw new HttpError(401, "Device authentication required");
-        const tokenHash = await digest(token), device = Object.values(db.devices).find(d => !d.revokedAt && d.tokenHash === tokenHash);
+        const tokenHash = await digest(token);
+        let device: DeviceRecord | undefined;
+        if (this.env.HYPERDRIVE) {
+          try {
+            device = await this.createDeviceRepository(this.env.HYPERDRIVE.connectionString)
+              .getActiveAgentDevice(tokenHash) as DeviceRecord | undefined;
+          } catch (error) {
+            console.error("Normalized PostgreSQL agent authentication failed", error instanceof Error ? error.message : String(error));
+            throw new PersistenceError();
+          }
+        } else {
+          device = Object.values(db.devices).find(d => !d.revokedAt && d.tokenHash === tokenHash);
+        }
         if (!device) throw new HttpError(401, "Invalid device token");
+        const persistDevice = async () => {
+          if (this.env.HYPERDRIVE) {
+            try { await this.createDeviceRepository(this.env.HYPERDRIVE.connectionString).saveAgentDevice(device as DeviceRecord); }
+            catch (error) {
+              console.error("Normalized PostgreSQL agent state update failed", error instanceof Error ? error.message : String(error));
+              throw new PersistenceError();
+            }
+          } else {
+            db.devices[device!.id] = device!;
+            await persistDevice();
+          }
+        };
         hit(db, "device:" + device.id, 120, 60 * 1000);
         device.lastSeenAt = Date.now();
         if (request.method === "POST" && path === "agent/unpair") {
@@ -837,14 +863,14 @@ export class SafeFamState {
           device.emergencyMode = false;
           device.emergencyCommandId = undefined;
           device.consents = {};
-          await this.saveState(db);
+          await persistDevice();
           return response({ revoked: true, revokedAt: new Date(device.revokedAt).toISOString() });
         }
         if (request.method === "GET" && path === "agent/commands") {
           const commands = device.emergencyMode === true && device.emergencyCommandId && !device.emergencyAcknowledgedAt
             ? [{ id: device.emergencyCommandId, type: "emergency_mode", createdAt: new Date(device.emergencyRequestedAt ?? Date.now()).toISOString(), locationAllowed: device.consents.location?.granted === true }]
             : [];
-          await this.saveState(db);
+          await persistDevice();
           return response({ commands, serverTime: new Date().toISOString() });
         }
         if (request.method === "POST" && path === "agent/commands/ack") {
@@ -852,11 +878,11 @@ export class SafeFamState {
           if (!validUuid(b.commandId) || b.commandId !== device.emergencyCommandId || device.emergencyMode !== true)
             throw new HttpError(409, "Unknown or inactive command");
           device.emergencyAcknowledgedAt = Date.now();
-          await this.saveState(db);
+          await persistDevice();
           return response({ acknowledged: true, commandId: b.commandId, acknowledgedAt: new Date(device.emergencyAcknowledgedAt).toISOString() });
         }
         if (request.method === "GET" && path === "agent/settings") {
-          await this.saveState(db);
+          await persistDevice();
           return response({ demo: device.demo, demoEndsAt: device.demoEndsAt ? new Date(device.demoEndsAt).toISOString() : null, locationEnabled: device.consents.location?.granted === true, activityEnabled: device.consents.activity?.granted === true, emergencyMode: device.emergencyMode === true, emergencyRequestedAt: device.emergencyRequestedAt ? new Date(device.emergencyRequestedAt).toISOString() : null });
         }
         if (request.method === "POST" && path === "agent/consent") {
@@ -882,7 +908,7 @@ export class SafeFamState {
               return recorded < decidedAt;
             });
           }
-          await this.saveState(db);
+          await persistDevice();
           return response({ ok: true });
         }
         if (request.method === "POST" && path === "agent/sos-test") {
@@ -903,7 +929,7 @@ export class SafeFamState {
           device.seenIds.push(b.clientEventId);
           device.seenIds = device.seenIds.slice(-1000);
           device.records = device.records.slice(-500);
-          await this.saveState(db);
+          await persistDevice();
           return response({ delivered: false, test: true, duplicate: false }, 200);
         }
         if (request.method === "POST" && path === "agent/sync") {
@@ -918,7 +944,7 @@ export class SafeFamState {
           if (device.batches.includes(b.batchId)) {
             device.syncLogs.push({ status: "replayed", accepted: 0, rejected: 0, startedAt: syncStartedAt, finishedAt: Date.now() });
             device.syncLogs = device.syncLogs.slice(-50);
-            await this.saveState(db);
+            await persistDevice();
             return response({ accepted: 0, duplicates: locations.length + events.length, rejected: 0, invalid: [], replayed: true });
           }
           const start = device.demoStartedAt ?? 0, end = device.demoEndsAt ?? 0;
@@ -968,7 +994,7 @@ export class SafeFamState {
             accepted, rejected, startedAt: syncStartedAt, finishedAt: Date.now()
           });
           device.syncLogs = device.syncLogs.slice(-50);
-          await this.saveState(db);
+          await persistDevice();
           return response({ accepted, duplicates, rejected, invalid: [], replayed: false });
         }
       }
