@@ -513,7 +513,7 @@ Safety and verification status:
 
 - These changes are committed only to `work/devicescope-unified-backend-redesign`; no Production deployment or database migration was run.
 - GitHub Actions continues to fail before runner allocation: the latest observed job has `runner_id=0`, an empty runner name, and no steps. This is infrastructure evidence, not a test result. The code has therefore **not** been certified by CI.
-- The owner-facing permissions, emergency-command, sync-status and reporting routes still contain snapshot-backed behavior. Do not bind or enable Hyperdrive for operational traffic until those routes and all remaining device lifecycle paths are migrated and tested against the normalized repository.
+- The owner-facing device permissions, emergency start/stop, emergency report, usage report and sync-status routes have since been routed through the normalized device repository. Account/session authentication and non-device application state still use the Worker snapshot; remaining cross-resource consistency and integration coverage are outstanding. Do not bind or enable Hyperdrive for operational traffic until the complete application state boundary is reviewed and tested against PostgreSQL.
 - The existing workflow still falls back to `npm install` when `backend/package-lock.json` is absent; reproducible dependency installation remains outstanding.
 - Staging database execution, migration rehearsal, reconciliation, rollback drill and Android E2E remain unperformed because the required runtime resources are not connected in this session.
 
