@@ -1039,7 +1039,7 @@ harden authentication and add consent-gated android device agent`: 1
 
 ### 11.3 حدود ممیزی فایل‌ها و patch
 
-برای تمام 340 commit، SHA، تاریخ و subject از تاریخچه GitHub استخراج شده است. در این دور، metadata فایل‌های تغییرکرده و patch به‌صورت جداگانه برای تک‌تک commitها واکشی نشده؛ بنابراین جدول بالا تاریخچه commit کامل است، اما هنوز گزارش per-file/per-patch برای هر commit نیست. تغییرات کلیدی انتهای تاریخچه در بخش‌های قبلی این سند توضیح داده شده‌اند و برای diff دقیق هر commit، لینک commit در جدول قابل استفاده است.
+برای تمام 341 commit، SHA، تاریخ و subject از تاریخچه GitHub استخراج شده است. در این دور، metadata فایل‌های تغییرکرده و patch به‌صورت جداگانه برای تک‌تک commitها واکشی نشده؛ بنابراین جدول بالا تاریخچه commit کامل است، اما هنوز گزارش per-file/per-patch برای هر commit نیست. تغییرات کلیدی انتهای تاریخچه در بخش‌های قبلی این سند توضیح داده شده‌اند و برای diff دقیق هر commit، لینک commit در جدول قابل استفاده است.
 
 ### 11.4 مرز شاخه‌ها و وضعیت انتشار
 
@@ -1073,7 +1073,7 @@ harden authentication and add consent-gated android device agent`: 1
 | `36816289d4fc` | همان گزارش وضعیت | ثبت نبود lockfile و محدودیت تولید معتبر آن |
 | `c58927312849` | همان گزارش وضعیت | مستندسازی تشخیص runner و مرزهای باقی‌مانده persistence |
 
-**محدودیت پوشش:** تاریخچه شاخه کاری در آخرین واکشی ۳۴۰ commit دارد؛ جزئیات فایل/patch برای ۲۵ commit واکشی و بررسی شده و ۳۱۵ commit دیگر هنوز در این ممیزی مستقیم بررسی نشده‌اند. خلاصه patch به داده برگشتی GitHub محدود است؛ هرجا patch ارائه نشده باشد، درباره محتوای دقیق آن commit ادعایی نمی‌شود.
+**محدودیت پوشش:** تاریخچه شاخه کاری در آخرین واکشی ۳۴۱ commit دارد؛ جزئیات فایل/patch برای ۳۱ commit واکشی و بررسی شده و ۳۱۰ commit دیگر هنوز در این ممیزی مستقیم بررسی نشده‌اند. خلاصه patch به داده برگشتی GitHub محدود است؛ هرجا patch ارائه نشده باشد، درباره محتوای دقیق آن commit ادعایی نمی‌شود.
 
 ### بررسی لاگ‌های دو اجرای CI اخیر
 
@@ -1132,3 +1132,21 @@ harden authentication and add consent-gated android device agent`: 1
 **نکات پیگیری:** مسیر getOwnedDevice در commit اولیه هنوز به active-agent lookup وابسته بود؛ اصلاح بعدی e12d5d آن را به خواندن مستقیم رکورد تغییر داد. مسیر persistOwnedDevice در Hyperdrive از saveAgentDevice استفاده می‌کند؛ باید بررسی شود عملیات owner emergency stop برای دستگاه revoked با قید revoked_at IS NULL سازگار است یا خیر. همچنین fallback snapshot و مسیر normalized باید در integration test با سناریوهای revoked و concurrent write پوشش داده شوند.
 
 **پوشش فعلی:** ۲۵ از ۳۴۰ commit؛ ۳۱۵ commit دیگر باقی مانده‌اند. هیچ merge یا Production deploy انجام نشده است.
+
+
+## 17. ممیزی مستقیم فایل‌ها و patch — batch پنجم
+
+۶ commit دیگر بررسی شد:
+
+| Commit | فایل | یافته مستند از diff |
+|---|---|---|
+| `d1704162f526` | `docs/ENGINEERING-EXECUTION-STATUS-2026-12-31.md` | وضعیت آن زمان را ثبت می‌کند: transactional pairing و normalized Agent persistence پیاده شده، اما runner CI قبل از اجرای stepها متوقف می‌شود؛ تست‌ها PASS نشده‌اند و staging migration/rollback و Android E2E انجام نشده‌اند. این سند مربوط به نقطه زمانی قبل از تکمیل مسیرهای owner-facing است. |
+| `5d1f8143d4fe` | `cloudflare/safefam-api/src/index.ts` | cast خروجی getActiveAgentDevice به DeviceRecord به unknown as DeviceRecord تغییر کرد؛ این تغییر صرفاً عبور از ناسازگاری نوع TypeScript است و اعتبار mapping را تضمین نمی‌کند. |
+| `8dabd17adb1e` | `cloudflare/safefam-api/test/postgres-device-routing.test.ts` | دو تست repository اضافه شد: احراز هویت Agent فقط از token hash فعال و mapping state؛ و ذخیره consent/telemetry/batches/sync history در normalized device state. |
+| `0b9c683644fc` | `cloudflare/safefam-api/src/index.ts` | مسیر agent/* در حالت Hyperdrive برای token lookup و persistence به DeviceRepository هدایت شد؛ در fallback غیر-Hyperdrive، persistDevice به‌صورت بازگشتی خودش را فراخوانی می‌کند که یک نقص واقعی است و در commit بعدی اصلاح شد. |
+| `a64436fd1567` | `cloudflare/safefam-api/src/index.ts` | getActiveAgentDevice و saveAgentDevice در PostgresDeviceRepository اضافه شدند؛ خواندن فقط دستگاه revoked نشده با token hash را برمی‌گرداند و stateهای consent/records/seen IDs/batches/sync history را map می‌کند؛ update وضعیت Agent را در جدول devices ذخیره می‌کند. |
+| `33e3f8b9ea53` | `cloudflare/safefam-api/test/postgres-device-routing.test.ts` | خطای نحوی در mock query مربوط به تست pairing اصلاح شد؛ diff یک اصلاح syntax در test double است. |
+
+**نکات پیگیری:** commit 0b9c683 دارای recursion در fallback است؛ این موضوع با c0f8e1a0 اصلاح شد و در batch قبلی ثبت شده است. پیاده‌سازی saveAgentDevice در این مرحله update را فقط بر اساس device id انجام می‌داد؛ بعداً شرط token hash و revoked_at به آن اضافه شد. این توالی مهم است و باید در گزارش نهایی به‌عنوان hardening بعدی، نه ویژگی نسخه اولیه، فهمیده شود.
+
+**پوشش فعلی:** ۳۱ از ۳۴۱ commit؛ ۳۱۰ commit دیگر باقی مانده‌اند.
