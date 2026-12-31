@@ -76,4 +76,27 @@ export class PostgresDeviceRepository {
       if (connected) await client.end();
     }
   }
+  async revokeOwnedDevice(ownerUserId: string, deviceId: string, replacementTokenHash: string, revokedAt: Date): Promise<{ kind: "revoked" | "replayed" | "not_found"; revokedAt?: string }> {
+    if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(ownerUserId) ||
+        !/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(deviceId)) {
+      throw new Error("Invalid owner or device id");
+    }
+    const client = this.createClient(this.connectionString);
+    let connected = false;
+    try {
+      await client.connect(); connected = true;
+      const updated = await client.query(
+        'UPDATE "devices" SET "revoked_at"=$4,"token_hash"=$3,"consents"=\'{}\'::jsonb,"emergency_mode"=FALSE,"emergency_command_id"=NULL,"emergency_requested_at"=NULL,"emergency_acknowledged_at"=NULL WHERE "id"=$1 AND "user_id"=$2 AND "revoked_at" IS NULL RETURNING "revoked_at"',
+        [deviceId, ownerUserId, replacementTokenHash, revokedAt],
+      );
+      if (updated.rows[0]) return { kind: "revoked", revokedAt: asIso(updated.rows[0].revoked_at) ?? revokedAt.toISOString() };
+      const existing = await client.query(
+        'SELECT "revoked_at" FROM "devices" WHERE "id"=$1 AND "user_id"=$2',
+        [deviceId, ownerUserId],
+      );
+      if (!existing.rows[0]) return { kind: "not_found" };
+      return { kind: "replayed", revokedAt: asIso(existing.rows[0].revoked_at) ?? revokedAt.toISOString() };
+    } finally { if (connected) await client.end(); }
+  }
+
 }
