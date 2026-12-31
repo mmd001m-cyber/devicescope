@@ -12,9 +12,9 @@ const uid = (s: string) => {
 async function main() {
   if (process.env.NODE_ENV === 'production') throw new Error('Seed is for test databases only');
   const user = await prisma.user.upsert({
-    where: { email: 'demo@devicescope.test' },
+    where: { username: 'demo_devicescope' },
     update: {},
-    create: { email: 'demo@devicescope.test', passwordHash: '!login-disabled' },
+    create: { username: 'demo_devicescope', email: 'demo@devicescope.test', passwordSalt: '', passwordHash: '!login-disabled' },
   });
   const deviceId = uid('demo-device');
   await prisma.device.upsert({
