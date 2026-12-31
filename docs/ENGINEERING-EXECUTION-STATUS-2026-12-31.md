@@ -496,3 +496,30 @@ Workflow `.github/workflows/phase2.yml` فعال است و Job از runner نو�
 7. فقط پس از عبور تست‌ها، اجرای migration آزمایشی staging، reconciliation و rollback drill.
 
 **محدودیت اجرا:** در این نشست دسترسی shell محلی، Cloudflare account، PostgreSQL staging و دستگاه Android در دسترس نیست؛ بنابراین هیچ تست محلی، migration واقعی، deploy یا آزمون فیزیکی ادعا نمی‌شود. تمام یافته‌های بالا از محتوای فایل‌ها، Git refs و پاسخ‌های GitHub Actions API استخراج شده‌اند.
+
+
+## 2026-12-31 — Transactional pairing and normalized Agent persistence work
+
+Implemented on the work branch:
+
+- Added PostgreSQL transaction methods for pairing-code issuance and device pairing.
+- Pairing-code issuance locks the owner row, enforces one-time demo eligibility, replaces prior unused owner codes, and commits the new code atomically.
+- Device pairing locks the pairing-code and owner rows, consumes the code in the same transaction as device creation, and locks the selected active redeemed license before enforcing seat capacity.
+- Added normalized agent-device lookup by token hash and persistence of agent consent, telemetry buffers, batch IDs, sync history, demo state, emergency state, last-seen and revocation fields.
+- Routed Hyperdrive pairing-code issuance, pairing, and Agent authentication/state writes through the normalized device repository.
+- Added repository tests for pairing transaction ordering, seat locking, normalized Agent lookup and persistence.
+
+Safety and verification status:
+
+- These changes are committed only to `work/devicescope-unified-backend-redesign`; no Production deployment or database migration was run.
+- GitHub Actions continues to fail before runner allocation: the latest observed job has `runner_id=0`, an empty runner name, and no steps. This is infrastructure evidence, not a test result. The code has therefore **not** been certified by CI.
+- The owner-facing permissions, emergency-command, sync-status and reporting routes still contain snapshot-backed behavior. Do not bind or enable Hyperdrive for operational traffic until those routes and all remaining device lifecycle paths are migrated and tested against the normalized repository.
+- The existing workflow still falls back to `npm install` when `backend/package-lock.json` is absent; reproducible dependency installation remains outstanding.
+- Staging database execution, migration rehearsal, reconciliation, rollback drill and Android E2E remain unperformed because the required runtime resources are not connected in this session.
+
+Next engineering gate:
+
+1. Finish normalized owner-facing device permissions/emergency/sync/report routes and verify all device lifecycle operations share PostgreSQL as their source of truth.
+2. Add integration tests for concurrent pairing, code replay, license seat exhaustion, revoke-vs-agent-auth races, and consent revocation.
+3. Restore a functioning Actions runner and require a green workflow before any staging cutover.
+4. Only then proceed with separately authorized staging migration and deployment.
