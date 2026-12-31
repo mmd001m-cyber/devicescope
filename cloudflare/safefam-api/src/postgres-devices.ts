@@ -102,4 +102,76 @@ export class PostgresDeviceRepository {
     } finally { if (connected) await client.end(); }
   }
 
+  async issuePairingCode(ownerUserId: string, codeHash: string, demo: boolean, expiresAt: Date): Promise<"issued" | "not_found" | "demo_used"> {
+    if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(ownerUserId)) throw new Error("Invalid owner id");
+    if (!/^[0-9a-f]{64}$/i.test(codeHash)) throw new Error("Invalid pairing code hash");
+    const client = this.createClient(this.connectionString);
+    let connected = false, inTransaction = false;
+    try {
+      await client.connect(); connected = true;
+      await client.query("BEGIN"); inTransaction = true;
+      const owner = await client.query('SELECT "id","demo_used_at" FROM "users" WHERE "id"=$1 FOR UPDATE', [ownerUserId]);
+      if (!owner.rows[0]) { await client.query("ROLLBACK"); inTransaction = false; return "not_found"; }
+      if (demo && owner.rows[0].demo_used_at) { await client.query("ROLLBACK"); inTransaction = false; return "demo_used"; }
+      await client.query('DELETE FROM "pairing_codes" WHERE "user_id"=$1', [ownerUserId]);
+      await client.query('INSERT INTO "pairing_codes" ("code_hash","user_id","demo","expires_at") VALUES ($1,$2,$3,$4)', [codeHash, ownerUserId, demo, expiresAt]);
+      await client.query("COMMIT"); inTransaction = false;
+      return "issued";
+    } catch (error) {
+      if (connected && inTransaction) { try { await client.query("ROLLBACK"); } catch { /* preserve original error */ } }
+      throw error;
+    } finally { if (connected) await client.end(); }
+  }
+
+  async pairDevice(input: {
+    codeHash: string; id: string; tokenHash: string; name: string; model: string; androidVersion: string;
+    now: Date; requireLicense: boolean;
+  }): Promise<{ kind: "paired" | "invalid_code" | "demo_used" | "license_required" | "seats_full"; owner?: string; demo?: boolean }> {
+    if (!/^[0-9a-f]{64}$/i.test(input.codeHash) || !/^[0-9a-f]{64}$/i.test(input.tokenHash)) throw new Error("Invalid pairing credential hash");
+    if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(input.id)) throw new Error("Invalid device id");
+    const client = this.createClient(this.connectionString);
+    let connected = false, inTransaction = false;
+    try {
+      await client.connect(); connected = true;
+      await client.query("BEGIN"); inTransaction = true;
+      const selected = await client.query(
+        'SELECT pc."user_id",pc."demo",pc."expires_at",u."username",u."demo_used_at" FROM "pairing_codes" pc JOIN "users" u ON u."id"=pc."user_id" WHERE pc."code_hash"=$1 AND pc."used_at" IS NULL FOR UPDATE OF pc,u',
+        [input.codeHash],
+      );
+      const pairing = selected.rows[0];
+      if (!pairing || new Date(String(pairing.expires_at)).getTime() <= input.now.getTime()) {
+        await client.query("ROLLBACK"); inTransaction = false; return { kind: "invalid_code" };
+      }
+      const userId = String(pairing.user_id), demo = pairing.demo === true;
+      if (demo && pairing.demo_used_at) { await client.query("ROLLBACK"); inTransaction = false; return { kind: "demo_used" }; }
+      let licenseId: string | null = null;
+      if (!demo && input.requireLicense) {
+        const license = await client.query(
+          'SELECT "id","seats" FROM "licenses" WHERE "user_id"=$1 AND "redeemed_by_user_id"=$1 AND "expires_at">$2 ORDER BY "expires_at" DESC LIMIT 1 FOR UPDATE',
+          [userId, input.now],
+        );
+        if (!license.rows[0]) { await client.query("ROLLBACK"); inTransaction = false; return { kind: "license_required" }; }
+        licenseId = String(license.rows[0].id);
+        const occupied = await client.query(
+          'SELECT COUNT(*)::int AS "occupied" FROM "devices" WHERE "license_id"=$1 AND "revoked_at" IS NULL',
+          [licenseId],
+        );
+        if (Number(occupied.rows[0]?.occupied ?? 0) >= Number(license.rows[0].seats)) {
+          await client.query("ROLLBACK"); inTransaction = false; return { kind: "seats_full" };
+        }
+      }
+      await client.query(
+        'INSERT INTO "devices" ("id","user_id","owner","name","model","android_version","token_hash","demo","license_id","last_seen_at") VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)',
+        [input.id, userId, String(pairing.username), input.name, input.model, input.androidVersion, input.tokenHash, demo, licenseId, input.now],
+      );
+      await client.query('DELETE FROM "pairing_codes" WHERE "code_hash"=$1', [input.codeHash]);
+      if (demo) await client.query('UPDATE "users" SET "demo_used_at"=$2 WHERE "id"=$1 AND "demo_used_at" IS NULL', [userId, input.now]);
+      await client.query("COMMIT"); inTransaction = false;
+      return { kind: "paired", owner: String(pairing.username), demo };
+    } catch (error) {
+      if (connected && inTransaction) { try { await client.query("ROLLBACK"); } catch { /* preserve original error */ } }
+      throw error;
+    } finally { if (connected) await client.end(); }
+  }
+
 }
