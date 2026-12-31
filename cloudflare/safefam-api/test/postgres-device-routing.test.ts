@@ -140,3 +140,110 @@ test("device revocation route delegates owner and device ids to PostgreSQL", asy
   assert.equal(payload.data.revoked, true);
   assert.equal(payload.data.replayed, false);
 });
+
+
+test("pairing-code route delegates issuance to normalized PostgreSQL", async () => {
+  const token = "session-token-for-pairing-code";
+  const ownerId = "11111111-1111-4111-8111-111111111111";
+  const snapshot = {
+    users: { owner: { id: ownerId, username: "owner", salt: "", passwordHash: "" } },
+    sessions: { [await sha256(token)]: { userId: ownerId, expiresAt: Date.now() + 60_000 } },
+    pairCodes: {}, devices: {}, rates: {}, recoveryOperations: {}, supportTickets: {}, orders: {}, licenses: {},
+  };
+  const durable = {
+    storage: { get: async () => undefined, put: async () => {} },
+    blockConcurrencyWhile: async (callback: () => Promise<unknown>) => callback(),
+  };
+  let issued: unknown[] = [];
+  const api = new SafeFamState(durable as never, {
+    HYPERDRIVE: { connectionString: "postgres://hyperdrive.test" },
+    USER_MANAGER: { fetch: async () => new Response("{}") },
+  } as never, () => ({ get: async <T,>() => structuredClone(snapshot) as T, put: async () => {} }), () => ({
+    listOwnedDevices: async () => [],
+    revokeOwnedDevice: async () => ({ kind: "not_found" as const }),
+    issuePairingCode: async (...args: unknown[]) => { issued = args; return "issued" as const; },
+    pairDevice: async () => ({ kind: "invalid_code" as const }),
+    getActiveAgentDevice: async () => undefined,
+    getOwnedDevice: async () => undefined,
+    saveAgentDevice: async () => {},
+  }));
+  const response = await api.fetch(new Request("https://devicescope.test/api/v1/devices/pairing-code", {
+    method: "POST", headers: { cookie: "ds_session=" + token, "x-requested-with": "devicescope", "content-type": "application/json" },
+    body: JSON.stringify({ demo: false }),
+  }));
+  assert.equal(response.status, 200);
+  assert.equal(issued[0], ownerId);
+  assert.equal(typeof issued[1], "string");
+  assert.equal((issued[1] as string).length, 64);
+  assert.equal(issued[2], false);
+  assert.ok(issued[3] instanceof Date);
+});
+
+test("pairing route creates a normalized PostgreSQL device and returns its one-time token", async () => {
+  let paired: Record<string, unknown> | undefined;
+  const durable = {
+    storage: { get: async () => undefined, put: async () => {} },
+    blockConcurrencyWhile: async (callback: () => Promise<unknown>) => callback(),
+  };
+  const api = new SafeFamState(durable as never, {
+    HYPERDRIVE: { connectionString: "postgres://hyperdrive.test" },
+    REQUIRE_LICENSE_FOR_PAIRING: "true",
+    USER_MANAGER: { fetch: async () => new Response("{}") },
+  } as never, undefined, () => ({
+    listOwnedDevices: async () => [],
+    revokeOwnedDevice: async () => ({ kind: "not_found" as const }),
+    issuePairingCode: async () => "issued" as const,
+    pairDevice: async (input: Record<string, unknown>) => {
+      paired = input;
+      return { kind: "paired" as const, owner: "owner", demo: false };
+    },
+    getActiveAgentDevice: async () => undefined,
+    getOwnedDevice: async () => undefined,
+    saveAgentDevice: async () => {},
+  }));
+  const response = await api.fetch(new Request("https://devicescope.test/api/v1/pairing", {
+    method: "POST", headers: { "x-requested-with": "devicescope", "content-type": "application/json" },
+    body: JSON.stringify({ code: "ABCDEF123456", name: "Phone", model: "Model X", androidVersion: "14" }),
+  }));
+  assert.equal(response.status, 201);
+  assert.equal(paired?.requireLicense, true);
+  assert.equal(paired?.name, "Phone");
+  assert.equal(typeof paired?.codeHash, "string");
+  assert.notEqual(paired?.codeHash, "ABCDEF123456");
+  const payload = await response.json() as { data: { deviceId: string; token: string; owner: string } };
+  assert.equal(payload.data.owner, "owner");
+  assert.equal(payload.data.token.length, 64);
+});
+
+test("Agent settings authenticates from normalized PostgreSQL and persists using the original token fence", async () => {
+  const bearer = "agent-bearer-token";
+  const tokenHash = await sha256(bearer);
+  let queriedHash = "", persistedExpectedHash = "";
+  const device = {
+    id: "22222222-2222-4222-8222-222222222222", userId: "11111111-1111-4111-8111-111111111111",
+    owner: "owner", name: "Phone", model: "Model X", androidVersion: "14", tokenHash,
+    demo: false, consents: {}, records: [], seenIds: [], batches: [], syncLogs: [], lastSeenAt: Date.now(),
+  };
+  const durable = {
+    storage: { get: async () => undefined, put: async () => {} },
+    blockConcurrencyWhile: async (callback: () => Promise<unknown>) => callback(),
+  };
+  const api = new SafeFamState(durable as never, {
+    HYPERDRIVE: { connectionString: "postgres://hyperdrive.test" },
+    USER_MANAGER: { fetch: async () => new Response("{}") },
+  } as never, undefined, () => ({
+    listOwnedDevices: async () => [],
+    revokeOwnedDevice: async () => ({ kind: "not_found" as const }),
+    issuePairingCode: async () => "issued" as const,
+    pairDevice: async () => ({ kind: "invalid_code" as const }),
+    getActiveAgentDevice: async (hash: string) => { queriedHash = hash; return structuredClone(device); },
+    getOwnedDevice: async () => undefined,
+    saveAgentDevice: async (_value: Record<string, unknown>, expected?: string) => { persistedExpectedHash = expected ?? ""; },
+  }));
+  const response = await api.fetch(new Request("https://devicescope.test/api/v1/agent/settings", {
+    headers: { authorization: "Bearer " + bearer, "x-requested-with": "devicescope" },
+  }));
+  assert.equal(response.status, 200);
+  assert.equal(queriedHash, tokenHash);
+  assert.equal(persistedExpectedHash, tokenHash);
+});
