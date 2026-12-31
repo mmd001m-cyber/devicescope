@@ -192,7 +192,7 @@ export class SafeFamState {
         db.users[username] = user;
         const token = randomHex(32), ttl = 7 * 86400000;
         db.sessions[await digest(token)] = { userId: user.id, expiresAt: Date.now() + ttl };
-        await this.state.storage.put("state", db);
+        await this.saveState(db);
         return response({ username, recoveryCodes }, 201, { "set-cookie": `ds_session=${token}; HttpOnly; Secure; SameSite=Strict; Path=/api/v1; Max-Age=604800` });
       }
       if (request.method === "POST" && path === "auth/login") {
@@ -205,12 +205,12 @@ export class SafeFamState {
         if (!user || !constantEqual(encoder.encode(actual), encoder.encode(user.passwordHash))) throw new HttpError(401, "Wrong username or password");
         const token = randomHex(32), ttl = b.remember === true ? 30 * 86400000 : 7 * 86400000;
         db.sessions[await digest(token)] = { userId: user.id, expiresAt: Date.now() + ttl };
-        await this.state.storage.put("state", db);
+        await this.saveState(db);
         return response({ username }, 200, { "set-cookie": `ds_session=${token}; HttpOnly; Secure; SameSite=Strict; Path=/api/v1; Max-Age=${Math.floor(ttl / 1000)}` });
       }
       if (request.method === "GET" && path === "auth/me") {
         const user = await this.sessionUser(request, db);
-        await this.state.storage.put("state", db);
+        await this.saveState(db);
         return response({ username: user.username });
       }
       if (request.method === "POST" && path === "auth/recover") {
@@ -234,7 +234,7 @@ export class SafeFamState {
             await userManager(this.env, "commit", { accountId: user.id, username, operationId });
             await userManager(this.env, "finalize", { accountId: user.id, username, operationId });
             existing.status = "finalized";
-            await this.state.storage.put("state", db);
+            await this.saveState(db);
           }
           return response({ username, recoveryCodes: existing.recoveryCodes, recovered: true });
         }
@@ -250,22 +250,22 @@ export class SafeFamState {
           userId: user.id, username, passwordFingerprint, recoveryCodeFingerprint,
           recoveryCodes, status: "finalizing", createdAt: Date.now()
         };
-        await this.state.storage.put("state", db);
+        await this.saveState(db);
         await userManager(this.env, "commit", { accountId: user.id, username, operationId });
         await userManager(this.env, "finalize", { accountId: user.id, username, operationId });
         db.recoveryOperations[operationId].status = "finalized";
-        await this.state.storage.put("state", db);
+        await this.saveState(db);
         return response({ username, recoveryCodes, recovered: true });
       }
       if (request.method === "POST" && path === "auth/logout-all") {
         const user = await this.sessionUser(request, db);
         for (const [key, session] of Object.entries(db.sessions)) if (session.userId === user.id) delete db.sessions[key];
-        await this.state.storage.put("state", db);
+        await this.saveState(db);
         return response({ ok: true, sessionsRevoked: true }, 200, { "set-cookie": "ds_session=; HttpOnly; Secure; SameSite=Strict; Path=/api/v1; Max-Age=0" });
       }
       if (request.method === "POST" && path === "auth/logout") {
         const token = cookieToken(request); if (token) delete db.sessions[await digest(token)];
-        await this.state.storage.put("state", db);
+        await this.saveState(db);
         return response({ ok: true }, 200, { "set-cookie": "ds_session=; HttpOnly; Secure; SameSite=Strict; Path=/api/v1; Max-Age=0" });
       }
       if (request.method === "GET" && path === "devices") {
@@ -291,7 +291,7 @@ export class SafeFamState {
         delete device.emergencyCommandId;
         delete device.emergencyRequestedAt;
         delete device.emergencyAcknowledgedAt;
-        await this.state.storage.put("state", db);
+        await this.saveState(db);
         return response({ revoked: true, replayed: false, revokedAt: new Date(device.revokedAt).toISOString() });
       }
       // User-facing commercial order and support APIs.
@@ -311,7 +311,7 @@ export class SafeFamState {
           status: "awaiting_quote", createdAt: now, updatedAt: now
         };
         db.orders[id] = order;
-        await this.state.storage.put("state", db);
+        await this.saveState(db);
         return response({ order }, 201);
       }
       if (request.method === "GET" && path === "orders") {
@@ -330,7 +330,7 @@ export class SafeFamState {
         order.paymentReference = b.reference.trim();
         order.status = "pending_review";
         order.updatedAt = Date.now();
-        await this.state.storage.put("state", db);
+        await this.saveState(db);
         const deliveries = await notifySupportChannels(this.env, `DeviceScope payment review: order ${order.id}; user ${order.username}; plan ${order.planId}; seats ${order.seats}; term ${order.termDays}d; reference ${order.paymentReference}`);
         return response({ submitted: true, order, notifications: deliveries });
       }
@@ -358,7 +358,7 @@ export class SafeFamState {
         if (license.redeemedByUserId && license.redeemedByUserId !== user.id) throw new HttpError(409, "License is already bound to another account");
         license.redeemedAt ??= Date.now();
         license.redeemedByUserId = user.id;
-        await this.state.storage.put("state", db);
+        await this.saveState(db);
         return response({ redeemed: true, licenseId: id, seats: license.seats, expiresAt: new Date(license.expiresAt).toISOString() });
       }
       if (request.method === "POST" && path === "support/tickets") {
@@ -374,7 +374,7 @@ export class SafeFamState {
           message: b.message.trim(), status: "open", createdAt: now, updatedAt: now
         };
         db.supportTickets[id] = ticket;
-        await this.state.storage.put("state", db);
+        await this.saveState(db);
         const notifications = await notifySupportChannels(this.env,
           `DeviceScope support ticket ${id}\nUser: ${user.username}\nSubject: ${ticket.subject}\nMessage: ${ticket.message}`);
         return response({ ticket, notifications }, 201);
@@ -390,7 +390,7 @@ export class SafeFamState {
         if (!adminAuthorized(request, this.env)) throw new HttpError(401, "Admin authentication required");
         if (Object.keys(db.recoveryOperations ?? {}).length > 0)
           throw new HttpError(409, "Wait for account recovery operations to expire before exporting");
-        await this.state.storage.put("state", db);
+        await this.saveState(db);
         const snapshot = JSON.stringify({
           format: "devicescope-worker-state-v1",
           exportedAt: new Date().toISOString(),
@@ -421,7 +421,7 @@ export class SafeFamState {
         order.currency = b.currency;
         order.status = "awaiting_payment";
         order.updatedAt = Date.now();
-        await this.state.storage.put("state", db);
+        await this.saveState(db);
         return response({ order });
       }
       const approveMatch = path.match(/^admin\/orders\/([^/]+)\/approve$/);
@@ -445,7 +445,7 @@ export class SafeFamState {
         order.licenseId = id;
         order.status = "approved";
         order.updatedAt = now;
-        await this.state.storage.put("state", db);
+        await this.saveState(db);
         return response({ approved: true, licenseCode: id + "." + await signLicenseId(id, this.env.LICENSE_SIGNING_SECRET) });
       }
       const rejectMatch = path.match(/^admin\/orders\/([^/]+)\/reject$/);
@@ -455,7 +455,7 @@ export class SafeFamState {
         if (!order) throw new HttpError(404, "Order not found");
         if (order.status !== "pending_review") throw new HttpError(409, "Order is not awaiting review");
         order.status = "rejected"; order.updatedAt = Date.now();
-        await this.state.storage.put("state", db);
+        await this.saveState(db);
         return response({ rejected: true, order });
       }
       if (request.method === "GET" && path === "admin/support/tickets") {
@@ -471,7 +471,7 @@ export class SafeFamState {
         if (typeof b.reply !== "string" || b.reply.trim().length < 2 || b.reply.trim().length > 4000)
           throw new HttpError(400, "Reply is required");
         ticket.reply = b.reply.trim(); ticket.status = "answered"; ticket.updatedAt = Date.now();
-        await this.state.storage.put("state", db);
+        await this.saveState(db);
         return response({ ticket });
       }
 
@@ -522,7 +522,7 @@ export class SafeFamState {
         device.emergencyRequestedAt = Date.now();
         device.emergencyCommandId = crypto.randomUUID();
         delete device.emergencyAcknowledgedAt;
-        await this.state.storage.put("state", db);
+        await this.saveState(db);
         return response({ accepted: true, queuedForDevice: true, requestedAt: new Date(device.emergencyRequestedAt).toISOString(), deviceOnline: Date.now() - device.lastSeenAt <= 5 * 60 * 1000 });
       }
       const emergencyStopMatch = path.match(/^devices\/([^/]+)\/emergency\/stop$/);
@@ -534,7 +534,7 @@ export class SafeFamState {
         delete device.emergencyCommandId;
         delete device.emergencyRequestedAt;
         delete device.emergencyAcknowledgedAt;
-        await this.state.storage.put("state", db);
+        await this.saveState(db);
         return response({ stopped: true, stoppedAt: new Date().toISOString(), queuedForDevice: true });
       }
       const permissionsMatch = path.match(/^devices\/([^/]+)\/permissions$/);
@@ -568,7 +568,7 @@ export class SafeFamState {
         for (const [k, p] of Object.entries(db.pairCodes)) if (p.userId === user.id) delete db.pairCodes[k];
         const code = randomHex(6).toUpperCase(), expiresAt = Date.now() + 10 * 60 * 1000;
         db.pairCodes[await digest(code)] = { userId: user.id, demo, expiresAt };
-        await this.state.storage.put("state", db);
+        await this.saveState(db);
         return response({ code, expiresAt: new Date(expiresAt).toISOString() });
       }
       if (request.method === "POST" && path === "pairing") {
@@ -596,7 +596,7 @@ export class SafeFamState {
         if (pairing.demo) user.demoUsedAt = Date.now();
         const token = randomHex(32), id = crypto.randomUUID();
         db.devices[id] = { id, userId: user.id, owner: user.username, name: b.name.trim(), model: b.model.trim(), androidVersion: b.androidVersion, tokenHash: await digest(token), demo: pairing.demo, ...(license ? { licenseId: license.id } : {}), consents: {}, records: [], seenIds: [], batches: [], syncLogs: [], lastSeenAt: Date.now() };
-        await this.state.storage.put("state", db);
+        await this.saveState(db);
         return response({ deviceId: id, token, demo: pairing.demo, owner: user.username }, 201);
       }
       if (path.startsWith("agent/")) {
@@ -611,14 +611,14 @@ export class SafeFamState {
           device.emergencyMode = false;
           device.emergencyCommandId = undefined;
           device.consents = {};
-          await this.state.storage.put("state", db);
+          await this.saveState(db);
           return response({ revoked: true, revokedAt: new Date(device.revokedAt).toISOString() });
         }
         if (request.method === "GET" && path === "agent/commands") {
           const commands = device.emergencyMode === true && device.emergencyCommandId && !device.emergencyAcknowledgedAt
             ? [{ id: device.emergencyCommandId, type: "emergency_mode", createdAt: new Date(device.emergencyRequestedAt ?? Date.now()).toISOString(), locationAllowed: device.consents.location?.granted === true }]
             : [];
-          await this.state.storage.put("state", db);
+          await this.saveState(db);
           return response({ commands, serverTime: new Date().toISOString() });
         }
         if (request.method === "POST" && path === "agent/commands/ack") {
@@ -626,11 +626,11 @@ export class SafeFamState {
           if (!validUuid(b.commandId) || b.commandId !== device.emergencyCommandId || device.emergencyMode !== true)
             throw new HttpError(409, "Unknown or inactive command");
           device.emergencyAcknowledgedAt = Date.now();
-          await this.state.storage.put("state", db);
+          await this.saveState(db);
           return response({ acknowledged: true, commandId: b.commandId, acknowledgedAt: new Date(device.emergencyAcknowledgedAt).toISOString() });
         }
         if (request.method === "GET" && path === "agent/settings") {
-          await this.state.storage.put("state", db);
+          await this.saveState(db);
           return response({ demo: device.demo, demoEndsAt: device.demoEndsAt ? new Date(device.demoEndsAt).toISOString() : null, locationEnabled: device.consents.location?.granted === true, activityEnabled: device.consents.activity?.granted === true, emergencyMode: device.emergencyMode === true, emergencyRequestedAt: device.emergencyRequestedAt ? new Date(device.emergencyRequestedAt).toISOString() : null });
         }
         if (request.method === "POST" && path === "agent/consent") {
@@ -656,7 +656,7 @@ export class SafeFamState {
               return recorded < decidedAt;
             });
           }
-          await this.state.storage.put("state", db);
+          await this.saveState(db);
           return response({ ok: true });
         }
         if (request.method === "POST" && path === "agent/sos-test") {
@@ -677,7 +677,7 @@ export class SafeFamState {
           device.seenIds.push(b.clientEventId);
           device.seenIds = device.seenIds.slice(-1000);
           device.records = device.records.slice(-500);
-          await this.state.storage.put("state", db);
+          await this.saveState(db);
           return response({ delivered: false, test: true, duplicate: false }, 200);
         }
         if (request.method === "POST" && path === "agent/sync") {
@@ -692,7 +692,7 @@ export class SafeFamState {
           if (device.batches.includes(b.batchId)) {
             device.syncLogs.push({ status: "replayed", accepted: 0, rejected: 0, startedAt: syncStartedAt, finishedAt: Date.now() });
             device.syncLogs = device.syncLogs.slice(-50);
-            await this.state.storage.put("state", db);
+            await this.saveState(db);
             return response({ accepted: 0, duplicates: locations.length + events.length, rejected: 0, invalid: [], replayed: true });
           }
           const start = device.demoStartedAt ?? 0, end = device.demoEndsAt ?? 0;
@@ -742,7 +742,7 @@ export class SafeFamState {
             accepted, rejected, startedAt: syncStartedAt, finishedAt: Date.now()
           });
           device.syncLogs = device.syncLogs.slice(-50);
-          await this.state.storage.put("state", db);
+          await this.saveState(db);
           return response({ accepted, duplicates, rejected, invalid: [], replayed: false });
         }
       }
