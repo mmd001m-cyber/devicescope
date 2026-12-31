@@ -4,6 +4,7 @@ import { PrismaClient } from '@prisma/client';
 
 type Row = Record<string, any>;
 type Snapshot = {
+  format?: string;
   users: Record<string, Row>;
   sessions?: Record<string, Row>;
   pairCodes?: Record<string, Row>;
@@ -28,25 +29,31 @@ const object = (value: unknown): Row => value && typeof value === 'object' && !A
 const entries = (value: unknown): [string, Row][] =>
   Object.entries(object(value)).map(([key, item]) => [key, object(item)]);
 const ensureRefs = (snapshot: Snapshot) => {
-  const userRows = Object.entries(snapshot.users);\n  const users = new Set(userRows.map(([, u]) => u.id));\n  if (users.size !== userRows.length) throw new Error('Snapshot contains duplicate account ids');\n  for (const [key, user] of userRows) {\n    if (!uuid(user.id) || user.username !== key || typeof user.salt !== 'string' || typeof user.passwordHash !== 'string')\n      throw new Error(`Account ${key} has an invalid identity or password record`);\n  }
+  const userRows = Object.entries(snapshot.users);
+  const users = new Set(userRows.map(([, u]) => u.id));
+  if (users.size !== userRows.length) throw new Error('Snapshot contains duplicate account ids');
+  for (const [key, user] of userRows) {
+    if (!uuid(user.id) || user.username !== key || typeof user.salt !== 'string' || typeof user.passwordHash !== 'string')
+      throw new Error(`Account ${key} has an invalid identity or password record`);
+  }
   const orders = new Set(Object.values(snapshot.orders ?? {}).map((o) => o.id));
   const licenses = new Set(Object.values(snapshot.licenses ?? {}).map((l) => l.id));
   for (const [key, session] of entries(snapshot.sessions)) {
-    if (!users.has(session.userId)) throw new Error(`Session ${key} references a missing account`);
+    if (!/^[a-f0-9]{64}$/i.test(key) || !users.has(session.userId)) throw new Error(`Session ${key} has an invalid hash or references a missing account`);
   }
   for (const [key, pairing] of entries(snapshot.pairCodes)) {
-    if (!users.has(pairing.userId)) throw new Error(`Pairing code ${key} references a missing account`);
+    if (!/^[a-f0-9]{64}$/i.test(key) || !users.has(pairing.userId)) throw new Error(`Pairing code ${key} has an invalid hash or references a missing account`);
   }
   for (const [key, device] of entries(snapshot.devices)) {
     if (!uuid(device.id) || !users.has(device.userId)) throw new Error(`Device ${key} has an invalid id or owner`);
     if (device.licenseId && !licenses.has(device.licenseId)) throw new Error(`Device ${key} references a missing license`);
   }
   for (const [key, order] of entries(snapshot.orders)) {
-    if (!users.has(order.userId)) throw new Error(`Order ${key} references a missing account`);
+    if (!uuid(order.id) || order.id !== key || !users.has(order.userId)) throw new Error(`Order ${key} has an invalid id or references a missing account`);
     if (order.licenseId && !licenses.has(order.licenseId)) throw new Error(`Order ${key} references a missing license`);
   }
   for (const [key, license] of entries(snapshot.licenses)) {
-    if (!users.has(license.userId) || !orders.has(license.orderId)) throw new Error(`License ${key} has a missing account or order`);
+    if (!uuid(license.id) || license.id !== key || !users.has(license.userId) || !orders.has(license.orderId)) throw new Error(`License ${key} has an invalid id or missing account/order`);
     if (license.redeemedByUserId && !users.has(license.redeemedByUserId)) throw new Error(`License ${key} references a missing redeemer`);
   }
   for (const [key, ticket] of entries(snapshot.supportTickets)) {
@@ -62,8 +69,8 @@ async function main() {
   const raw = await readFile(file);
   const checksum = createHash('sha256').update(raw).digest('hex');
   const snapshot = JSON.parse(raw.toString('utf8')) as Snapshot;
-  if (!snapshot || !snapshot.users || typeof snapshot.users !== 'object' || Array.isArray(snapshot.users))
-    throw new Error('Snapshot is not a valid DeviceScope Worker state export');
+  if (!snapshot || snapshot.format !== 'devicescope-worker-state-v1' || !snapshot.users || typeof snapshot.users !== 'object' || Array.isArray(snapshot.users))
+    throw new Error('Snapshot is not a supported DeviceScope Worker state export');
   snapshot.sessions ??= {};
   snapshot.pairCodes ??= {};
   snapshot.devices ??= {};
