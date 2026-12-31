@@ -1046,3 +1046,14 @@ harden authentication and add consent-gated android device agent`: 1
 - گزارش و ممیزی فوق مربوط به `work/devicescope-unified-backend-redesign` است.
 - هیچ merge به `main` در این عملیات انجام نشده است.
 - وضعیت تست‌ها فقط بر مبنای workflow run و log قابل اثبات است؛ ثبت commit تست، به‌تنهایی PASS محسوب نمی‌شود.
+
+
+## 12. رخداد CI جدید پس از ثبت تاریخچه — 2026-12-31
+
+- Workflow: `phase2-verify`
+- Run: [53031697982](https://github.com/mmd001m-cyber/devicescope/actions/runs/53031697982)
+- شاخه: `work/devicescope-unified-backend-redesign`؛ commit: `5e4c22ae35a51b712207277ad2ba3d226f7bbe16`
+- وضعیت نهایی: `completed / failure`.
+- Job: `verify`، شناسه `164209432851`؛ endpoint مربوط به jobs مقدار `steps=[]` برگرداند.
+- Run در 2026-12-31T20:15:24Z شروع و در 20:15:29Z پایان یافت؛ هیچ مرحله تست/TypeScript/Prisma از این run قابل اثبات نیست.
+- نتیجه: failure پیش از ثبت stepها؛ علت ریشه‌ای از این داده‌ها مشخص نیست. این رخداد نه PASS است و نه شاهدی بر شکست تست‌های برنامه.
