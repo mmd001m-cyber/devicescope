@@ -67,6 +67,8 @@ npm run db:import-worker-state -- /path/to/devicescope.worker-state.json --apply
 
 اجرای اول فقط dry-run و checksum/count گزارش می‌کند. اجرای دوم فقط با `--apply`، در تراکنش و روی دیتابیس خالی انجام می‌شود. اسکریپت در محیط production اجرا نمی‌شود و اگر عملیات بازیابی حساب هنوز فعال باشد، import را متوقف می‌کند. snapshot حاوی داده خصوصی است؛ فایل آن در Git نادیده گرفته شده و باید خارج از مخزن، رمزگذاری و با دسترسی محدود نگهداری شود. این ابزار به‌تنهایی cutover انجام نمی‌دهد و API همچنان از Durable Object استفاده می‌کند.
 
+راهنمای مرحله‌به‌مرحله export، واردسازی staging، کنترل checksum و rollback در [runbook مهاجرت امن](docs/STAGING-STATE-MIGRATION-RUNBOOK.md) آمده است.
+
 ## معماری و وضعیت فعلی
 
 نقشه اجرایی و تصمیم‌های معماری در [برنامه معماری یکپارچه](docs/EXECUTION-PLAN-UNIFIED-ARCHITECTURE.md) آمده است. قرارداد API موجود در [خط مبنای API](docs/API-CLIENT-CONTRACT-BASELINE.md) ثبت شده است.
