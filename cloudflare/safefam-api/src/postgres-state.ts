@@ -20,6 +20,15 @@ const pgClientFactory: SqlClientFactory = (connectionString) => {
   };
 };
 
+function canonicalJson(value: unknown): string {
+  if (Array.isArray(value)) return `[${value.map(canonicalJson).join(",")}]`;
+  if (value && typeof value === "object") {
+    const record = value as Record<string, unknown>;
+    return `{${Object.keys(record).sort().map((key) => `${JSON.stringify(key)}:${canonicalJson(record[key])}`).join(",")}}`;
+  }
+  return JSON.stringify(value) ?? "null";
+}
+
 async function sha256(value: string): Promise<string> {
   const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(value)));
   return Array.from(digest, (byte) => byte.toString(16).padStart(2, "0")).join("");
@@ -47,10 +56,14 @@ export class PostgresStateStore {
       await client.connect();
       connected = true;
       const result = await client.query(
-        'SELECT "state" FROM "worker_state_snapshots" WHERE "id" = $1',
+        'SELECT "state", "checksum" FROM "worker_state_snapshots" WHERE "id" = $1',
         [this.snapshotId],
       );
-      return result.rows[0]?.state as T | undefined;
+      const row = result.rows[0];
+      if (!row) return undefined;
+      const actualChecksum = await sha256(canonicalJson(row.state));
+      if (actualChecksum !== row.checksum) throw new Error("PostgreSQL state snapshot checksum mismatch");
+      return row.state as T;
     } finally {
       if (connected) await client.end();
     }
@@ -59,7 +72,7 @@ export class PostgresStateStore {
   async put(state: unknown): Promise<void> {
     const serialized = JSON.stringify(state);
     if (serialized === undefined) throw new Error("Worker state is not JSON serializable");
-    const checksum = await sha256(serialized);
+    const checksum = await sha256(canonicalJson(state));
     const client = this.createClient(this.connectionString);
     let connected = false;
     try {
