@@ -30,3 +30,13 @@ test("Postgres state adapter reads and atomically upserts the singleton state", 
 test("Postgres state adapter rejects an absent Hyperdrive connection string", () => {
   assert.throws(() => new PostgresStateStore("   "), /connection string is required/);
 });
+
+test("Postgres state adapter rejects a snapshot whose checksum does not match", async () => {
+  const factory = (_connectionString: string): SqlClient => ({
+    connect: async () => {},
+    query: async () => ({ rows: [{ state: { users: {} }, checksum: "0".repeat(64) }] }),
+    end: async () => {},
+  });
+  const store = new PostgresStateStore("postgres://hyperdrive.test", factory);
+  await assert.rejects(store.get(), /checksum mismatch/);
+});
