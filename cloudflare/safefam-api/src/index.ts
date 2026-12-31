@@ -701,6 +701,7 @@ export class SafeFamState {
         const user = await this.sessionUser(request, db);
         const device = await this.ownedDevice(db, user.id, emergencyMatch[1]);
         if (!device) throw new HttpError(404, "Device not found");
+        if (device.revokedAt) throw new HttpError(409, "Device is revoked");
         if (device.consents.location?.granted !== true)
           throw new HttpError(409, "Location consent must be granted on the device before emergency location can be armed");
         device.emergencyMode = true;
@@ -715,6 +716,7 @@ export class SafeFamState {
         const user = await this.sessionUser(request, db);
         const device = await this.ownedDevice(db, user.id, emergencyStopMatch[1]);
         if (!device) throw new HttpError(404, "Device not found");
+        if (device.revokedAt) throw new HttpError(409, "Device is revoked");
         device.emergencyMode = false;
         delete device.emergencyCommandId;
         delete device.emergencyRequestedAt;
