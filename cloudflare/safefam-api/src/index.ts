@@ -21,7 +21,12 @@ interface DeviceRepository { listOwnedDevices(ownerUserId: string): Promise<unkn
 type DeviceRepositoryFactory = (connectionString: string) => DeviceRepository;
 interface LicenseRepository { listOwnedLicenses(ownerUserId: string): Promise<unknown[]> }
 type LicenseRepositoryFactory = (connectionString: string) => LicenseRepository;
-interface OrderRepository { listOwnedOrders(ownerUserId: string): Promise<unknown[]> }
+interface OrderRepository {
+  listOwnedOrders(ownerUserId: string): Promise<unknown[]>;
+  createOrder(input: { id: string; userId: string; username: string; planId: string; seats: number; termDays: number; createdAt: Date }): Promise<Record<string, unknown>>;
+  setQuote(orderId: string, amountMinor: number, currency: string): Promise<{ kind: "updated" | "not_found" | "conflict"; order?: Record<string, unknown> }>;
+  submitPaymentReference(ownerUserId: string, orderId: string, reference: string): Promise<{ kind: "submitted" | "replayed" | "not_found" | "conflict"; order?: Record<string, unknown> }>;
+}
 type OrderRepositoryFactory = (connectionString: string) => OrderRepository;
 
 interface Env extends MessagingEnv {
@@ -343,6 +348,18 @@ export class SafeFamState {
           seats: Number(b.seats), termDays: Number(b.termDays) as Order["termDays"],
           status: "awaiting_quote", createdAt: now, updatedAt: now
         };
+        if (this.env.HYPERDRIVE) {
+          try {
+            const persisted = await this.createOrderRepository(this.env.HYPERDRIVE.connectionString).createOrder({
+              id, userId: user.id, username: user.username, planId: order.planId,
+              seats: order.seats, termDays: order.termDays, createdAt: new Date(now),
+            });
+            return response({ order: persisted }, 201);
+          } catch (error) {
+            console.error("Normalized PostgreSQL order creation failed", error instanceof Error ? error.message : String(error));
+            throw new PersistenceError();
+          }
+        }
         db.orders[id] = order;
         await this.saveState(db);
         return response({ order }, 201);
@@ -364,18 +381,42 @@ export class SafeFamState {
       const paymentMatch = path.match(/^orders\/([^/]+)\/payment$/);
       if (request.method === "POST" && paymentMatch) {
         const user = await this.sessionUser(request, db);
-        const order = db.orders[paymentMatch[1]];
-        if (!order || order.userId !== user.id) throw new HttpError(404, "Order not found");
-        if (order.status !== "awaiting_payment") throw new HttpError(409, "Order is not awaiting payment");
         const b = await body(request);
         if (typeof b.reference !== "string" || b.reference.trim().length < 4 || b.reference.trim().length > 120)
           throw new HttpError(400, "A valid bank transaction reference is required");
-        order.paymentReference = b.reference.trim();
-        order.status = "pending_review";
-        order.updatedAt = Date.now();
-        await this.saveState(db);
-        const deliveries = await notifySupportChannels(this.env, `DeviceScope payment review: order ${order.id}; user ${order.username}; plan ${order.planId}; seats ${order.seats}; term ${order.termDays}d; reference ${order.paymentReference}`);
-        return response({ submitted: true, order, notifications: deliveries });
+        const reference = b.reference.trim();
+        let order: Record<string, unknown>;
+        let replayed = false;
+        if (this.env.HYPERDRIVE) {
+          try {
+            const result = await this.createOrderRepository(this.env.HYPERDRIVE.connectionString)
+              .submitPaymentReference(user.id, paymentMatch[1], reference);
+            if (result.kind === "not_found") throw new HttpError(404, "Order not found");
+            if (result.kind === "conflict" || !result.order) throw new HttpError(409, "Order is not awaiting payment or reference conflicts");
+            order = result.order;
+            replayed = result.kind === "replayed";
+          } catch (error) {
+            if (error instanceof HttpError) throw error;
+            console.error("Normalized PostgreSQL payment submission failed", error instanceof Error ? error.message : String(error));
+            throw new PersistenceError();
+          }
+        } else {
+          const legacyOrder = db.orders[paymentMatch[1]];
+          if (!legacyOrder || legacyOrder.userId !== user.id) throw new HttpError(404, "Order not found");
+          if (legacyOrder.status === "pending_review" && legacyOrder.paymentReference === reference) {
+            order = legacyOrder as unknown as Record<string, unknown>;
+            replayed = true;
+          } else {
+            if (legacyOrder.status !== "awaiting_payment") throw new HttpError(409, "Order is not awaiting payment");
+            legacyOrder.paymentReference = reference;
+            legacyOrder.status = "pending_review";
+            legacyOrder.updatedAt = Date.now();
+            await this.saveState(db);
+            order = legacyOrder as unknown as Record<string, unknown>;
+          }
+        }
+        const deliveries = replayed ? [] : await notifySupportChannels(this.env, `DeviceScope payment review: order ${String(order.id)}; user ${String(order.username)}; plan ${String(order.planId)}; seats ${String(order.seats)}; term ${String(order.termDays)}d; reference ${String(order.paymentReference)}`);
+        return response({ submitted: true, replayed, order, notifications: deliveries });
       }
       if (request.method === "GET" && path === "licenses") {
         const user = await this.sessionUser(request, db);
@@ -464,13 +505,26 @@ export class SafeFamState {
       const quoteMatch = path.match(/^admin\/orders\/([^/]+)\/quote$/);
       if (request.method === "POST" && quoteMatch) {
         if (!adminAuthorized(request, this.env)) throw new HttpError(401, "Admin authentication required");
-        const order = db.orders[quoteMatch[1]];
-        if (!order) throw new HttpError(404, "Order not found");
-        if (order.status !== "awaiting_quote") throw new HttpError(409, "Order is not awaiting a quote");
         const b = await body(request);
         if (!Number.isSafeInteger(b.amountMinor) || Number(b.amountMinor) < 1 || Number(b.amountMinor) > 100000000000 ||
             typeof b.currency !== "string" || !/^[A-Z]{3}$/.test(b.currency))
           throw new HttpError(400, "Invalid quote amount or currency");
+        if (this.env.HYPERDRIVE) {
+          try {
+            const result = await this.createOrderRepository(this.env.HYPERDRIVE.connectionString)
+              .setQuote(quoteMatch[1], Number(b.amountMinor), b.currency);
+            if (result.kind === "not_found") throw new HttpError(404, "Order not found");
+            if (result.kind !== "updated" || !result.order) throw new HttpError(409, "Order is not awaiting a quote");
+            return response({ order: result.order });
+          } catch (error) {
+            if (error instanceof HttpError) throw error;
+            console.error("Normalized PostgreSQL order quote failed", error instanceof Error ? error.message : String(error));
+            throw new PersistenceError();
+          }
+        }
+        const order = db.orders[quoteMatch[1]];
+        if (!order) throw new HttpError(404, "Order not found");
+        if (order.status !== "awaiting_quote") throw new HttpError(409, "Order is not awaiting a quote");
         order.amountMinor = Number(b.amountMinor);
         order.currency = b.currency;
         order.status = "awaiting_payment";
