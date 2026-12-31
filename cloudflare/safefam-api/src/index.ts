@@ -1,6 +1,7 @@
 import { notifySupportChannels, type MessagingEnv } from "./integrations";
 import { PostgresStateStore } from "./postgres-state";
 import { PostgresDeviceRepository } from "./postgres-devices";
+import { PostgresLicenseRepository } from "./postgres-licenses";
 
 interface DurableStorage {
   get<T>(key: string): Promise<T | undefined>;
@@ -17,6 +18,8 @@ interface StateSnapshotStore {
 type StateSnapshotStoreFactory = (connectionString: string) => StateSnapshotStore;
 interface DeviceRepository { listOwnedDevices(ownerUserId: string): Promise<unknown[]> }
 type DeviceRepositoryFactory = (connectionString: string) => DeviceRepository;
+interface LicenseRepository { listOwnedLicenses(ownerUserId: string): Promise<unknown[]> }
+type LicenseRepositoryFactory = (connectionString: string) => LicenseRepository;
 
 interface Env extends MessagingEnv {
   ADMIN_API_TOKEN?: string;
@@ -144,6 +147,7 @@ export class SafeFamState {
     private env: Env,
     private createPostgresStore: StateSnapshotStoreFactory = (connectionString) => new PostgresStateStore(connectionString),
     private createDeviceRepository: DeviceRepositoryFactory = (connectionString) => new PostgresDeviceRepository(connectionString),
+    private createLicenseRepository: LicenseRepositoryFactory = (connectionString) => new PostgresLicenseRepository(connectionString),
   ) {}
   fetch(request: Request): Promise<Response> {
     return this.state.blockConcurrencyWhile(() => this.handle(request));
@@ -361,6 +365,16 @@ export class SafeFamState {
       }
       if (request.method === "GET" && path === "licenses") {
         const user = await this.sessionUser(request, db);
+        if (this.env.HYPERDRIVE) {
+          try {
+            const licenses = await this.createLicenseRepository(this.env.HYPERDRIVE.connectionString)
+              .listOwnedLicenses(user.id);
+            return response(licenses);
+          } catch (error) {
+            console.error("Normalized PostgreSQL license query failed", error instanceof Error ? error.message : String(error));
+            throw new PersistenceError();
+          }
+        }
         const licenses = Object.values(db.licenses).filter(l => l.userId === user.id).map(l => ({
           id: l.id, orderId: l.orderId, planId: l.planId, seats: l.seats,
           issuedAt: new Date(l.issuedAt).toISOString(), expiresAt: new Date(l.expiresAt).toISOString(),
